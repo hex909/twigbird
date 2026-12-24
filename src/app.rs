@@ -181,6 +181,12 @@ pub fn system_start_folders() -> Vec<PathBuf> {
         .collect()
 }
 
+/// Linux also reports files that were only opened. Every refresh opens files, so
+/// reacting to those would refresh forever.
+fn needs_refresh(event: &Event) -> bool {
+    !event.kind.is_access() && !event.paths.iter().all(|path| is_git_noise(path))
+}
+
 /// Changes inside `.git` that never affect what the app shows.
 fn is_git_noise(path: &Path) -> bool {
     let path = path.to_string_lossy().replace('\\', "/");
@@ -303,7 +309,7 @@ impl TwigbirdApp {
         let ctx = ctx.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             let Ok(event) = res else { return };
-            if !event.paths.iter().all(|path| is_git_noise(path)) {
+            if needs_refresh(&event) {
                 let _ = tx.send(BgMessage::FsChanged);
                 ctx.request_repaint();
             }
@@ -2703,6 +2709,15 @@ mod tests {
         assert_eq!(start_folder(None, inside.clone(), &system), inside);
         let asked = dir("/Apps/Twigbird");
         assert_eq!(start_folder(asked.clone(), None, &system), asked);
+    }
+
+    #[test]
+    fn reading_files_does_not_refresh_the_app() {
+        use notify::event::{AccessKind, AccessMode, EventKind, ModifyKind};
+        let event = |kind| Event::new(kind).add_path("/repo/src/main.rs".into());
+        let opened = EventKind::Access(AccessKind::Open(AccessMode::Any));
+        assert!(!needs_refresh(&event(opened)));
+        assert!(needs_refresh(&event(EventKind::Modify(ModifyKind::Any))));
     }
 
     #[test]
