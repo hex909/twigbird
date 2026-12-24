@@ -1,0 +1,7 @@
+# Build output
+/target/
+/out/
+/gitscope
+
+# macOS
+.DS_Store

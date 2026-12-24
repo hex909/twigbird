@@ -1,0 +1,33 @@
+[package]
+name = "gitscope"
+version = "0.1.0"
+edition = "2021"
+description = "Lightweight native Rust VS Code-style file explorer, fast search, and full Git workbench"
+
+[dependencies]
+anyhow = "1.0"
+eframe = "0.30"
+egui-phosphor = "0.8"
+egui_extras = "0.30"
+ignore = "0.4"
+memchr = "2.7"
+notify = "7.0"
+nucleo-matcher = "0.3"
+regex = "1.11"
+rfd = "0.15"
+similar = "2.6"
+syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
+
+# Same versions eframe already uses; needed to ask before quitting on macOS.
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.5"
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder"] }
+objc2-foundation = "0.2"
+
+[dev-dependencies]
+tempfile = "3.14"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true

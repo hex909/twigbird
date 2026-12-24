@@ -1,0 +1,11 @@
+pub mod app;
+pub mod code_view;
+pub mod diff;
+pub mod explorer;
+pub mod git;
+pub mod highlight;
+pub mod quit_guard;
+pub mod search;
+pub mod tabs;
+pub mod theme;
+pub mod widgets;
