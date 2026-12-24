@@ -3,6 +3,8 @@ name = "twigbird"
 version = "0.1.0"
 edition = "2021"
 description = "Lightweight native Rust VS Code-style file explorer, fast search, and full Git workbench"
+license = "MIT"
+repository = "https://github.com/hex909/twigbird"
 
 [dependencies]
 anyhow = "1.0"

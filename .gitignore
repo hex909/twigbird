@@ -2,6 +2,7 @@
 /target/
 /out/
 /twigbird
+/dist/
 
 # macOS
 .DS_Store

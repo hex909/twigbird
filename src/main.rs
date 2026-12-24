@@ -10,8 +10,13 @@ use twigbird::app::{start_folder, system_start_folders, TwigbirdApp};
 use twigbird::brand;
 
 fn main() -> eframe::Result<()> {
+    let given = env::args_os().nth(1);
+    if given.as_deref() == Some("--version".as_ref()) {
+        println!("{} {}", brand::NAME, env!("CARGO_PKG_VERSION"));
+        return Ok(());
+    }
     let folder = start_folder(
-        env::args_os().nth(1).map(PathBuf::from),
+        given.map(PathBuf::from),
         env::current_dir().ok(),
         &system_start_folders(),
     );

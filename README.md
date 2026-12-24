@@ -4,6 +4,20 @@
 
 A lightweight, native Rust desktop application built with `eframe`/`egui` combining a VS Code-style file explorer, fast `.gitignore`-aware search, quick-edit viewer, and Git workbench.
 
+## Install
+
+On a Mac or on Linux, with [Homebrew](https://brew.sh):
+
+```bash
+brew install hex909/tap/twigbird
+```
+
+Then open a project with `twigbird /path/to/your/repo`, or just `twigbird` inside its folder.
+
+On Windows, download the `windows-x64` file from [Releases](https://github.com/hex909/twigbird/releases/latest), unpack it and start `twigbird.exe`. Windows may warn that it does not know the publisher, because the app is not signed.
+
+Twigbird uses [Git](https://git-scm.com), which has to be installed too.
+
 ## Features
 
 - **File Explorer**: Lazy-loaded virtualized directory tree with `.gitignore`-friendly display, file icons, Git status colors/badges (`M`, `A`, `D`, `?`, `U`, a dot on folders), hidden-file toggle, and live filesystem watching.
@@ -39,3 +53,7 @@ cargo run --release -- /path/to/your/repo
 ```
 
 Without a path, the app opens the folder you start it from. If you double-click the app, it asks you to open a folder.
+
+## License
+
+[MIT](LICENSE)

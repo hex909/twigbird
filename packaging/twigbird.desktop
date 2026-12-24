@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Twigbird
+Comment=File explorer and Git app
+Exec=twigbird %f
+Icon=twigbird
+Terminal=false
+Categories=Development;
+MimeType=inode/directory;
+StartupWMClass=Twigbird
