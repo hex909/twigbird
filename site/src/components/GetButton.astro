@@ -1,0 +1,20 @@
+---
+// The main action. It names the visitor's system once the page knows it; on
+// Windows it is the download itself, elsewhere it leads to the command.
+import Button from './Button.astro';
+import { app } from '../data/app';
+
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+---
+
+<Button href="#install" class:list={['in-data-[os=windows]:hidden', className]}>
+  Get Twigbird<span class="hidden in-data-[os=mac]:inline">&nbsp;for Mac</span><span
+    class="hidden in-data-[os=linux]:inline">&nbsp;for Linux</span
+  >
+</Button>
+<Button href={app.windows} class:list={['hidden! in-data-[os=windows]:inline-flex!', className]}>
+  Download for Windows
+</Button>

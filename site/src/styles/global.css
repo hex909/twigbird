@@ -1,0 +1,153 @@
+@import 'tailwindcss';
+
+/* Colours are taken from the app icon (assets/icon.svg) and from the app's own
+   window (src/theme.rs). */
+@theme {
+  --color-*: initial;
+  --color-leaf: #1c5e4c;
+  --color-leaf-deep: #12382e;
+  --color-leaf-line: #3b7767;
+  --color-mint: #8fddb2;
+  --color-bird: #f6934b;
+  --color-bird-light: #ffa869;
+  --color-beak: #ffd45e;
+  --color-twig: #f8efda;
+  --color-paper: #fbfcfa;
+  --color-paper-shade: #edf3ef;
+  --color-line: #cfdcd5;
+  --color-ink: #12261f;
+  --color-ink-soft: #47594f;
+  --color-window: #181818;
+  --color-window-line: #2b2b2b;
+
+  --font-sans: 'Familjen Grotesk Variable', ui-sans-serif, system-ui, sans-serif;
+  --font-mono: 'Commit Mono', ui-monospace, Menlo, Consolas, monospace;
+
+  --text-display: clamp(2.625rem, 1.5rem + 4.6vw, 5.25rem);
+  --text-display--line-height: 0.98;
+  --text-display--letter-spacing: -0.035em;
+  --text-title: clamp(2rem, 1.5rem + 2vw, 3.25rem);
+  --text-title--line-height: 1.04;
+  --text-title--letter-spacing: -0.028em;
+  --text-lead: clamp(1.125rem, 1.05rem + 0.35vw, 1.3125rem);
+  --text-lead--line-height: 1.5;
+
+  --shadow-window: 0 1px 0 rgb(255 255 255 / 0.08) inset, 0 2px 6px rgb(8 24 19 / 0.18),
+    0 28px 60px -18px rgb(8 24 19 / 0.5);
+
+  --ease-settle: cubic-bezier(0.2, 0.9, 0.25, 1);
+}
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    /* The height of the header, so a jump lands on the top of a section. */
+    scroll-padding-top: 4rem;
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    @apply bg-paper font-sans text-ink antialiased;
+    font-size: 1.0625rem;
+    line-height: 1.6;
+  }
+
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+  }
+
+  p {
+    text-wrap: pretty;
+  }
+
+  :focus-visible {
+    outline: 3px solid var(--focus, var(--color-leaf));
+    outline-offset: 3px;
+    border-radius: 4px;
+  }
+}
+
+/* The page's one column: every section starts and ends on the same two lines. */
+@utility wrap {
+  width: min(100% - 2.5rem, 80rem);
+  margin-inline: auto;
+
+  @variant md {
+    width: min(100% - 5rem, 80rem);
+  }
+}
+
+@layer components {
+  /* Dark grounds: cream text and a cream focus ring. */
+  .on-dark {
+    --focus: var(--color-twig);
+    @apply text-twig;
+  }
+
+  .key {
+    @apply inline-grid h-8 min-w-8 place-items-center rounded-md border border-line bg-paper px-2 font-mono text-sm text-ink;
+    box-shadow: 0 2px 0 var(--color-line);
+  }
+
+  /* ⌘ and ⇧ are drawn best by the Mac's own font. */
+  .key-symbol {
+    font-family: system-ui, sans-serif;
+    font-size: 1rem;
+  }
+}
+
+/* The hero settles once when the page opens: the window rises, then the bird
+   lands on it. Without motion, everything is simply in place. */
+@media (prefers-reduced-motion: no-preference) {
+  .rise {
+    animation: rise 0.9s var(--ease-settle) both;
+  }
+  .land {
+    animation: land 0.7s 0.55s cubic-bezier(0.3, 0.7, 0.4, 1) both;
+  }
+  .blink {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: blink 6s 2.4s infinite;
+  }
+}
+
+@keyframes rise {
+  from {
+    transform: translateY(3rem);
+  }
+}
+@keyframes land {
+  0% {
+    opacity: 0;
+    transform: translate(5.5rem, -5rem) rotate(14deg);
+  }
+  60% {
+    opacity: 1;
+    transform: translate(0, 0) rotate(0);
+  }
+  75% {
+    transform: translateY(-0.5rem) rotate(-4deg);
+  }
+  100% {
+    transform: none;
+  }
+}
+@keyframes blink {
+  0%,
+  96%,
+  100% {
+    transform: scaleY(1);
+  }
+  98% {
+    transform: scaleY(0.1);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+}

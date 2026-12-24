@@ -1,0 +1,15 @@
+---
+// The bird from assets/icon.svg without its background, so it can sit on things.
+interface Props {
+  class?: string;
+}
+const { class: className } = Astro.props;
+---
+
+<svg viewBox="66 111 374 243" class={className} aria-hidden="true">
+  <path d="M178 262L70 206L112 300L196 330Z" fill="#E2703A"></path>
+  <circle cx="262" cy="234" r="119" fill="#F6934B"></circle>
+  <path d="M366 194L436 226L372 258Z" fill="#FFD45E"></path>
+  <path d="M172 214C236 196 290 228 292 306C224 318 176 284 172 214Z" fill="#C9552A"></path>
+  <circle class="blink" cx="318" cy="200" r="18" fill="#12382E"></circle>
+</svg>

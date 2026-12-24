@@ -1,0 +1,51 @@
+---
+import { Image } from 'astro:assets';
+import Keys from './Keys.astro';
+import quick from '../assets/quick-open.png';
+import text from '../assets/text-search.png';
+
+const ways = [
+  {
+    title: 'Go to a file',
+    combo: ['mod', 'P'],
+    body: 'Type a few letters of its name. They need the right order, and can have gaps between them.',
+    image: quick,
+    alt: 'Typing “gi” lists git.rs, .gitignore, build.yml and other files that match',
+  },
+  {
+    title: 'Find text in the project',
+    combo: ['shift', 'mod', 'F'],
+    body: 'Search plain text or a regular expression. Whatever .gitignore leaves out stays out, and a click on a result opens its line.',
+    image: text,
+    alt: 'Five results in three files for a function name, with the matching line open beside them',
+  },
+];
+---
+
+<section id="search" class="bg-paper-shade py-20 md:py-32">
+  <div class="wrap">
+    <h2 class="max-w-3xl text-title font-semibold">Search by file name or by what is inside</h2>
+    <div class="mt-10 grid gap-x-8 gap-y-14 md:mt-14 lg:grid-cols-2">
+      {
+        ways.map(({ title, combo, body, image, alt }) => (
+          <div class="flex flex-col">
+            <div class="overflow-hidden rounded-xl bg-window shadow-window md:rounded-2xl">
+              <Image
+                src={image}
+                alt={alt}
+                widths={[640, 960, 1280]}
+                sizes="(min-width: 1360px) 624px, (min-width: 1024px) calc(50vw - 56px), calc(100vw - 40px)"
+                class="block h-auto w-full"
+              />
+            </div>
+            <div class="mt-6 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              <h3 class="text-2xl font-semibold tracking-tight">{title}</h3>
+              <Keys combo={combo} />
+            </div>
+            <p class="mt-2 max-w-[34rem] text-ink-soft">{body}</p>
+          </div>
+        ))
+      }
+    </div>
+  </div>
+</section>

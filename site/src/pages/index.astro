@@ -1,0 +1,29 @@
+---
+import Base from '../layouts/Base.astro';
+import Header from '../components/Header.astro';
+import Hero from '../components/Hero.astro';
+import Files from '../components/Files.astro';
+import Search from '../components/Search.astro';
+import Git from '../components/Git.astro';
+import Compare from '../components/Compare.astro';
+import Shortcuts from '../components/Shortcuts.astro';
+import Install from '../components/Install.astro';
+import Footer from '../components/Footer.astro';
+---
+
+<Base
+  title="Twigbird: a native Git workbench and code viewer"
+  description="Browse a project, search it, make quick edits and review side-by-side diffs in one small native window. Free and open source, for Mac, Linux and Windows."
+>
+  <Header />
+  <main id="main">
+    <Hero />
+    <Files />
+    <Search />
+    <Git />
+    <Compare />
+    <Shortcuts />
+    <Install />
+  </main>
+  <Footer />
+</Base>

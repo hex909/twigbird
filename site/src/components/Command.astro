@@ -1,0 +1,50 @@
+---
+// A terminal command with a button that copies it.
+interface Props {
+  command: string;
+}
+const { command } = Astro.props;
+---
+
+<copy-command class="flex items-center gap-2 rounded-xl bg-leaf-deep py-2 pr-2 pl-4 text-twig [--focus:var(--color-twig)]">
+  <code class="min-w-0 flex-1 py-1.5 font-mono text-[0.95rem] leading-snug [overflow-wrap:anywhere]">{command}</code>
+  <button
+    type="button"
+    hidden
+    aria-label={`Copy: ${command}`}
+    class="min-h-11 min-w-20 shrink-0 cursor-pointer rounded-lg bg-leaf px-3 font-medium transition-colors hover:bg-leaf-line [&[hidden]]:hidden"
+    >Copy</button
+  >
+  <span class="sr-only" role="status"></span>
+</copy-command>
+
+<script>
+  class CopyCommand extends HTMLElement {
+    connectedCallback() {
+      const code = this.querySelector('code')!;
+      const button = this.querySelector('button')!;
+      const status = this.querySelector('[role=status]')!;
+      let reset = 0;
+
+      button.hidden = false;
+      button.addEventListener('click', async () => {
+        try {
+          await navigator.clipboard.writeText(code.textContent!.trim());
+          button.textContent = 'Copied';
+          status.textContent = 'Copied';
+        } catch {
+          // No access to the clipboard: select the command, ready for the keyboard.
+          getSelection()?.selectAllChildren(code);
+          button.textContent = 'Selected';
+          status.textContent = 'Command selected, copy it with the keyboard';
+        }
+        clearTimeout(reset);
+        reset = window.setTimeout(() => {
+          button.textContent = 'Copy';
+          status.textContent = '';
+        }, 2000);
+      });
+    }
+  }
+  customElements.define('copy-command', CopyCommand);
+</script>

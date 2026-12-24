@@ -1,0 +1,31 @@
+---
+import icon from '../../../assets/icon.svg?url&no-inline';
+import { app } from '../data/app';
+
+const links = [
+  { label: 'Source code', href: app.repo },
+  { label: 'Releases', href: app.releases },
+  { label: 'Report a problem', href: app.issues },
+  { label: 'MIT license', href: app.license },
+];
+---
+
+<footer class="on-dark bg-leaf py-10">
+  <div class="wrap flex flex-col gap-x-8 gap-y-6 md:flex-row md:items-center md:justify-between">
+    <p class="flex items-center gap-2.5 text-xl font-semibold tracking-tight">
+      <img src={icon} alt="" width="32" height="32" loading="lazy" class="rounded-lg ring-1 ring-twig/25" />
+      Twigbird
+    </p>
+    <ul class="-mx-3 flex flex-wrap">
+      {
+        links.map(({ label, href }) => (
+          <li>
+            <a href={href} class="flex min-h-11 items-center rounded-lg px-3 transition-colors hover:bg-leaf-deep">
+              {label}
+            </a>
+          </li>
+        ))
+      }
+    </ul>
+  </div>
+</footer>

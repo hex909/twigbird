@@ -1,0 +1,32 @@
+---
+import Keys from './Keys.astro';
+
+const shortcuts: [string, string[]][] = [
+  ['Go to file', ['mod', 'P']],
+  ['Explorer', ['shift', 'mod', 'E']],
+  ['Save', ['mod', 'S']],
+  ['Search', ['shift', 'mod', 'F']],
+  ['Close tab', ['mod', 'W']],
+  ['Source control', ['shift', 'mod', 'G']],
+  ['Open folder', ['mod', 'O']],
+  ['Commit, while typing the message', ['mod', 'Enter']],
+];
+---
+
+<section id="shortcuts" class="py-20 md:py-28">
+  <div class="wrap grid gap-x-12 gap-y-8 lg:grid-cols-[5fr_7fr]">
+    <h2 class="text-title font-semibold">Keyboard shortcuts</h2>
+    <dl class="grid gap-x-12 sm:grid-cols-2">
+      {
+        shortcuts.map(([label, combo]) => (
+          <div class="flex min-h-16 items-center justify-between gap-4 border-t border-line py-3">
+            <dt>{label}</dt>
+            <dd class="shrink-0">
+              <Keys combo={combo} />
+            </dd>
+          </div>
+        ))
+      }
+    </dl>
+  </div>
+</section>

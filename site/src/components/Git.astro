@@ -1,0 +1,50 @@
+---
+import AppWindow from './AppWindow.astro';
+import history from '../assets/history.png';
+
+// Labels as the app shows them, commands as src/git.rs runs them.
+const commands = [
+  ['Stage', 'git add -A -- <file>'],
+  ['Unstage', 'git reset -q HEAD -- <file>'],
+  ['Undo last commit, keep staged', 'git reset --soft HEAD~1'],
+  ['Undo last commit, unstage', 'git reset --mixed HEAD~1'],
+  ['Redo undone commit', 'git reset --mixed <commit>'],
+  ['Revert this commit', 'git revert --no-edit <commit>'],
+];
+---
+
+<section id="git" class="on-dark bg-leaf-deep py-20 md:py-32">
+  <div class="wrap">
+    <h2 class="max-w-3xl text-title font-semibold">Stage, commit, undo and revert</h2>
+    <p class="mt-5 max-w-[38rem] text-lead text-twig/85">
+      Click any commit to list its files, and any file to see what changed, inline or side by side, down to the
+      word. Discarding a file or reverting a commit asks first.
+    </p>
+    <AppWindow
+      src={history}
+      class="mt-10 md:mt-14"
+      alt="An older commit opened in the commit list, with its changed files and the inline diff of one of them"
+    />
+    <div class="mt-14 grid gap-x-12 gap-y-6 md:mt-20 lg:grid-cols-[5fr_7fr]">
+      <div>
+        <h3 class="text-2xl font-semibold tracking-tight">The Git command behind each button</h3>
+        <p class="mt-3 max-w-[30rem] text-twig/85">
+          Twigbird runs the Git you already have installed. If you made a new commit after undoing one, redo picks
+          the old commit back with <code class="font-mono text-[0.9em]">git cherry-pick</code>.
+        </p>
+      </div>
+      <dl>
+        {
+          commands.map(([label, command]) => (
+            <div class="grid gap-x-6 gap-y-1 border-t border-leaf-line py-3.5 last:border-b sm:grid-cols-[1fr_1.1fr]">
+              <dt>{label}</dt>
+              <dd>
+                <code class="font-mono text-[0.95rem] text-mint">{command}</code>
+              </dd>
+            </div>
+          ))
+        }
+      </dl>
+    </div>
+  </div>
+</section>
