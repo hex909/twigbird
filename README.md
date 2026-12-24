@@ -1,4 +1,6 @@
-# GitScope
+<img src="assets/icon.svg" width="96" alt="">
+
+# Twigbird
 
 A lightweight, native Rust desktop application built with `eframe`/`egui` combining a VS Code-style file explorer, fast `.gitignore`-aware search, quick-edit viewer, and Git workbench.
 

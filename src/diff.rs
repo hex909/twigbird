@@ -93,7 +93,11 @@ pub fn compute_diff(
         return ComputedDiff::binary(title, subtitle);
     }
 
-    let diff = TextDiff::from_lines(old_text, new_text);
+    // Git on Windows stores "\n" but writes "\r\n" to disk. Comparing those as
+    // they are would mark every line as changed.
+    let old_text = old_text.replace("\r\n", "\n");
+    let new_text = new_text.replace("\r\n", "\n");
+    let diff = TextDiff::from_lines(&old_text, &new_text);
     let mut side_by_side = Vec::new();
     let mut inline = Vec::new();
     let mut additions = 0usize;

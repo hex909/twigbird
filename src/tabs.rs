@@ -1,6 +1,7 @@
 //! Open editor tabs. Each file tab owns its own text buffer, so switching
 //! between files never throws away unsaved edits.
 
+use std::borrow::Cow;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -68,8 +69,11 @@ pub struct FileTab {
     pub rel_path: String,
     pub full_path: PathBuf,
     pub body: FileBody,
+    /// Lines end with "\n" here, also when the file uses "\r\n".
     pub content: String,
     saved_content: String,
+    /// Every line in the file ends with "\r\n", as is common on Windows.
+    crlf: bool,
     /// The file is not valid UTF-8, so writing it back would corrupt it.
     pub read_only: bool,
     /// The file no longer exists on disk.
@@ -95,6 +99,7 @@ impl FileTab {
             body: FileBody::Text,
             content: String::new(),
             saved_content: String::new(),
+            crlf: false,
             read_only: false,
             missing: false,
             edit_mode: false,
@@ -125,7 +130,12 @@ impl FileTab {
             match String::from_utf8(bytes) {
                 Ok(text) => {
                     self.read_only = false;
-                    self.content = text;
+                    self.crlf = only_crlf(&text);
+                    self.content = if self.crlf {
+                        text.replace("\r\n", "\n")
+                    } else {
+                        text
+                    };
                 }
                 Err(err) => {
                     self.read_only = true;
@@ -140,6 +150,15 @@ impl FileTab {
 
     pub fn is_dirty(&self) -> bool {
         self.content != self.saved_content
+    }
+
+    /// `text` with the line endings the file uses.
+    fn for_disk<'a>(&self, text: &'a str) -> Cow<'a, str> {
+        if self.crlf {
+            text.replace('\n', "\r\n").into()
+        } else {
+            text.into()
+        }
     }
 
     /// Switches between reading and editing without losing the place.
@@ -180,7 +199,7 @@ impl FileTab {
         }
         if !overwrite {
             match fs::read(&self.full_path) {
-                Ok(on_disk) if on_disk != self.saved_content.as_bytes() => {
+                Ok(on_disk) if on_disk != self.for_disk(&self.saved_content).as_bytes() => {
                     return Ok(SaveOutcome::ChangedOnDisk);
                 }
                 Ok(_) => {}
@@ -188,7 +207,7 @@ impl FileTab {
                 Err(err) => return Err(err),
             }
         }
-        fs::write(&self.full_path, self.content.as_bytes())?;
+        fs::write(&self.full_path, self.for_disk(&self.content).as_bytes())?;
         self.saved_content = self.content.clone();
         self.missing = false;
         self.refresh_read_view(highlighter);
@@ -217,7 +236,7 @@ impl FileTab {
             Ok(bytes) => {
                 let unchanged = self.body == FileBody::Text
                     && !self.read_only
-                    && bytes == self.saved_content.as_bytes();
+                    && bytes == self.for_disk(&self.saved_content).as_bytes();
                 self.missing = false;
                 if !unchanged {
                     self.set_from_bytes(bytes, highlighter);
@@ -226,6 +245,13 @@ impl FileTab {
             Err(_) => self.missing = true,
         }
     }
+}
+
+/// Files that mix both kinds of line endings are left alone, so saving one
+/// never rewrites lines nobody touched.
+fn only_crlf(text: &str) -> bool {
+    let lines = text.matches('\n').count();
+    lines > 0 && text.matches("\r\n").count() == lines
 }
 
 pub struct DiffTab {
@@ -617,5 +643,41 @@ mod tests {
             fs::read(dir.path().join("latin.txt")).unwrap(),
             b"caf\xe9\n"
         );
+    }
+
+    #[test]
+    fn windows_line_endings_survive_editing() {
+        let dir = project();
+        let path = dir.path().join("win.txt");
+        fs::write(&path, "one\r\ntwo\r\n").unwrap();
+        let mut tabs = TabSet::default();
+        let id = open(&mut tabs, &dir, "win.txt");
+        assert_eq!(file(&mut tabs, id).content, "one\ntwo\n");
+        assert!(!file(&mut tabs, id).is_dirty());
+
+        // Same file on disk, so this must not ask about outside changes.
+        edit(&mut tabs, id, "one\nnew\ntwo\n");
+        let outcome = file(&mut tabs, id).save(highlighter(), false).unwrap();
+        assert_eq!(outcome, SaveOutcome::Saved);
+        assert_eq!(fs::read(&path).unwrap(), b"one\r\nnew\r\ntwo\r\n");
+        assert!(!file(&mut tabs, id).is_dirty());
+
+        // Another program switches the file to the other kind.
+        fs::write(&path, "one\ntwo\n").unwrap();
+        tabs.sync_files_with_disk(highlighter());
+        file(&mut tabs, id).save(highlighter(), false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one\ntwo\n");
+    }
+
+    #[test]
+    fn mixed_line_endings_are_left_alone() {
+        let dir = project();
+        let path = dir.path().join("mixed.txt");
+        fs::write(&path, "one\r\ntwo\n").unwrap();
+        let mut tabs = TabSet::default();
+        let id = open(&mut tabs, &dir, "mixed.txt");
+        file(&mut tabs, id).content.push_str("three\n");
+        file(&mut tabs, id).save(highlighter(), false).unwrap();
+        assert_eq!(fs::read(&path).unwrap(), b"one\r\ntwo\nthree\n");
     }
 }

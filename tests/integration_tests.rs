@@ -2,10 +2,10 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use gitscope::diff::{compute_diff, LineKind};
-use gitscope::explorer::FileExplorer;
-use gitscope::git::{GitFileStatus, GitRepo, UndoMode, UndoRecord};
-use gitscope::search::{collect_project_files, fuzzy_match_files, search_text, SearchParams};
+use twigbird::diff::{compute_diff, LineKind};
+use twigbird::explorer::FileExplorer;
+use twigbird::git::{GitFileStatus, GitRepo, UndoMode, UndoRecord};
+use twigbird::search::{collect_project_files, fuzzy_match_files, search_text, SearchParams};
 use tempfile::TempDir;
 
 fn init_test_repo() -> (TempDir, GitRepo) {
@@ -16,7 +16,7 @@ fn init_test_repo() -> (TempDir, GitRepo) {
     run_git(p, &["config", "user.name", "Test User"]);
     run_git(p, &["config", "user.email", "test@example.com"]);
 
-    fs::write(p.join("README.md"), "# GitScope Test\nline 2\n").unwrap();
+    fs::write(p.join("README.md"), "# Twigbird Test\nline 2\n").unwrap();
     fs::create_dir_all(p.join("src")).unwrap();
     fs::write(p.join("src/lib.rs"), "pub fn hello() -> &'static str {\n    \"hello\"\n}\n").unwrap();
 
@@ -140,6 +140,21 @@ fn test_undo_soft_mixed_redo_and_revert_commits() {
     assert_eq!(commits_after_revert.len(), 3);
     assert!(commits_after_revert[0].subject.starts_with("Revert"));
     assert!(!root.join("feature.txt").exists());
+}
+
+/// Git for Windows stores "\n" but writes "\r\n" to disk by default.
+#[test]
+fn test_windows_line_endings_do_not_mark_the_whole_file() {
+    let (dir, repo) = init_test_repo();
+    run_git(dir.path(), &["config", "core.autocrlf", "true"]);
+    let file = dir.path().join("win.txt");
+    fs::write(&file, "one\r\ntwo\r\nthree\r\n").unwrap();
+    run_git(dir.path(), &["add", "win.txt"]);
+    run_git(dir.path(), &["commit", "-m", "windows file"]);
+
+    fs::write(&file, "one\r\nTWO\r\nthree\r\n").unwrap();
+    let diff = repo.diff_unstaged("win.txt", None);
+    assert_eq!((diff.additions, diff.deletions), (1, 1));
 }
 
 #[test]

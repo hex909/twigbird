@@ -1,20 +1,27 @@
+// Windows opens a black console window next to the app without this. Debug
+// builds keep it, to show messages.
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
 use std::env;
 use std::path::PathBuf;
 
 use eframe::egui;
-use gitscope::app::{start_folder, GitScopeApp};
+use twigbird::app::{start_folder, system_start_folders, TwigbirdApp};
+use twigbird::brand;
 
 fn main() -> eframe::Result<()> {
     let folder = start_folder(
         env::args_os().nth(1).map(PathBuf::from),
         env::current_dir().ok(),
+        &system_start_folders(),
     );
 
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_inner_size([1320.0, 820.0])
             .with_min_inner_size([860.0, 560.0])
-            .with_title("GitScope")
+            .with_title(brand::NAME)
+            .with_icon(brand::window_icon())
             // macOS: draw our own title bar and keep the native window buttons.
             .with_fullsize_content_view(true)
             .with_titlebar_shown(false)
@@ -23,8 +30,8 @@ fn main() -> eframe::Result<()> {
     };
 
     eframe::run_native(
-        "GitScope",
+        brand::NAME,
         options,
-        Box::new(|cc| Ok(Box::new(GitScopeApp::new(cc, folder)))),
+        Box::new(|cc| Ok(Box::new(TwigbirdApp::new(cc, folder)))),
     )
 }

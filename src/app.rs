@@ -1,5 +1,5 @@
 use std::collections::HashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -13,6 +13,7 @@ use eframe::egui::{
 use egui_phosphor::regular as icon;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
+use crate::brand;
 use crate::code_view::{self, DiffRender};
 use crate::diff::{ComputedDiff, DiffViewMode};
 use crate::explorer::FileExplorer;
@@ -32,6 +33,9 @@ use crate::widgets::{self as w, Text, PAD};
 
 const FS_SETTLE: Duration = Duration::from_millis(450);
 const TITLE_BAR_HEIGHT: f32 = 38.0;
+/// Only macOS lets the app draw its own title bar around the window buttons.
+/// Elsewhere the system's title bar shows the name, and ours is a toolbar.
+const OWN_TITLE_BAR: bool = cfg!(target_os = "macos");
 
 const CMD_SHIFT: Modifiers = Modifiers {
     alt: false,
@@ -143,14 +147,52 @@ struct Toast {
 
 /// The folder to open at start: the one given on the command line, else the
 /// one the app was started from. A double-click in Finder starts the app at the
-/// top of the disk, which nobody means to open, so that counts as no folder.
-pub fn start_folder(given: Option<PathBuf>, current: Option<PathBuf>) -> Option<PathBuf> {
-    given.or_else(|| current.filter(|dir| dir.parent().is_some()))
+/// top of the disk, and Windows uses one of `system_folders`. Nobody means to
+/// open those, so they count as no folder.
+pub fn start_folder(
+    given: Option<PathBuf>,
+    current: Option<PathBuf>,
+    system_folders: &[PathBuf],
+) -> Option<PathBuf> {
+    let same = |a: &Path, b: &Path| {
+        a.to_string_lossy()
+            .eq_ignore_ascii_case(&b.to_string_lossy())
+    };
+    given.or_else(|| {
+        current.filter(|dir| {
+            dir.parent().is_some() && !system_folders.iter().any(|other| same(dir, other))
+        })
+    })
 }
 
-pub struct GitScopeApp {
+/// Where Windows starts the app after a double-click or from the Start menu:
+/// next to the program, or in its system folder. Empty on other systems, where
+/// running the app from the folder it was built in is a normal thing to do.
+pub fn system_start_folders() -> Vec<PathBuf> {
+    if !cfg!(windows) {
+        return Vec::new();
+    }
+    let program = std::env::current_exe().ok();
+    let program_folder = program.and_then(|exe| exe.parent().map(Path::to_path_buf));
+    let windows = std::env::var_os("SystemRoot").map(PathBuf::from);
+    program_folder
+        .into_iter()
+        .chain(windows.map(|dir| dir.join("System32")))
+        .collect()
+}
+
+/// Changes inside `.git` that never affect what the app shows.
+fn is_git_noise(path: &Path) -> bool {
+    let path = path.to_string_lossy().replace('\\', "/");
+    path.contains("/.git/objects")
+        || path.contains("/.git/logs")
+        || (path.contains("/.git/") && path.ends_with(".lock"))
+}
+
+pub struct TwigbirdApp {
     /// `None` until a folder is open.
     root: Option<PathBuf>,
+    logo: egui::TextureHandle,
     repo: GitRepo,
     explorer: FileExplorer,
     highlighter: Arc<SyntaxHighlighter>,
@@ -194,9 +236,14 @@ pub struct GitScopeApp {
     last_fs_event: Option<Instant>,
 }
 
-impl GitScopeApp {
+impl TwigbirdApp {
     pub fn new(cc: &eframe::CreationContext<'_>, folder: Option<PathBuf>) -> Self {
         theme::apply(&cc.egui_ctx);
+        if !OWN_TITLE_BAR {
+            // Otherwise a light system puts a white title bar on the dark window.
+            let dark = ViewportCommand::SetTheme(egui::SystemTheme::Dark);
+            cc.egui_ctx.send_viewport_cmd(dark);
+        }
         quit_guard::install(&cc.egui_ctx);
 
         let (bg_tx, bg_rx) = mpsc::channel();
@@ -204,6 +251,7 @@ impl GitScopeApp {
         let mut app = Self {
             explorer: FileExplorer::new(PathBuf::new()),
             root: None,
+            logo: brand::load_logo(&cc.egui_ctx),
             repo: GitRepo::new(PathBuf::new()),
             highlighter: Arc::new(SyntaxHighlighter::default()),
             sidebar_tab: SidebarTab::Explorer,
@@ -255,13 +303,7 @@ impl GitScopeApp {
         let ctx = ctx.clone();
         let watcher = notify::recommended_watcher(move |res: notify::Result<Event>| {
             let Ok(event) = res else { return };
-            let only_git_internals = event.paths.iter().all(|p| {
-                let s = p.to_string_lossy();
-                s.contains("/.git/objects")
-                    || s.contains("/.git/logs")
-                    || (s.contains("/.git/") && s.ends_with(".lock"))
-            });
-            if !only_git_internals {
+            if !event.paths.iter().all(|path| is_git_noise(path)) {
                 let _ = tx.send(BgMessage::FsChanged);
                 ctx.request_repaint();
             }
@@ -727,25 +769,29 @@ impl GitScopeApp {
     // ---- Window frame ---------------------------------------------------
 
     fn draw_title_bar(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        if self.root.is_none() && !OWN_TITLE_BAR {
+            return;
+        }
         egui::TopBottomPanel::top("title_bar")
             .exact_height(TITLE_BAR_HEIGHT)
             .frame(Frame::none().fill(theme::BG_SHELL))
             .show(ctx, |ui| {
                 let rect = ui.max_rect();
-                // The native title bar is hidden, so this one has to move the window.
-                let bar = ui.interact(rect, Id::new("title_drag"), Sense::click_and_drag());
-                if bar.double_clicked() {
-                    let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
-                    ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
-                } else if bar.drag_started_by(egui::PointerButton::Primary) {
-                    ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                if OWN_TITLE_BAR {
+                    let bar = ui.interact(rect, Id::new("title_drag"), Sense::click_and_drag());
+                    if bar.double_clicked() {
+                        let maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        ctx.send_viewport_cmd(ViewportCommand::Maximized(!maximized));
+                    } else if bar.drag_started_by(egui::PointerButton::Primary) {
+                        ctx.send_viewport_cmd(ViewportCommand::StartDrag);
+                    }
                 }
 
                 if self.root.is_none() {
                     ui.painter().text(
                         rect.center(),
                         Align2::CENTER_CENTER,
-                        "GitScope",
+                        brand::NAME,
                         theme::ui_font(12.5),
                         theme::TEXT,
                     );
@@ -1655,13 +1701,13 @@ impl GitScopeApp {
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
                 if self.root.is_none() {
-                    if draw_open_folder(ui) {
+                    if draw_open_folder(ui, &self.logo) {
                         actions.push(Action::PickFolder);
                     }
                     return;
                 }
                 if self.tabs.is_empty() {
-                    draw_welcome(ui);
+                    draw_welcome(ui, &self.logo);
                     return;
                 }
                 self.draw_tab_bar(ui, actions);
@@ -2264,7 +2310,7 @@ impl GitScopeApp {
     }
 }
 
-impl eframe::App for GitScopeApp {
+impl eframe::App for TwigbirdApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.process_bg_messages(ctx);
 
@@ -2524,11 +2570,12 @@ fn ref_pill(painter: &egui::Painter, left_center: egui::Pos2, max_x: f32, name: 
 
 /// Shown instead of the editor while no folder is open. Returns true if the
 /// button was clicked.
-fn draw_open_folder(ui: &mut Ui) -> bool {
+fn draw_open_folder(ui: &mut Ui, logo: &egui::TextureHandle) -> bool {
     let center = ui.max_rect().center();
-    draw_notice(
+    paint_logo(ui, logo, center - vec2(0.0, 70.0));
+    paint_message(
         ui,
-        icon::FOLDER_OPEN,
+        center,
         "No folder is open",
         "Open a project folder to see its files and Git changes.",
     );
@@ -2551,18 +2598,16 @@ fn draw_open_folder(ui: &mut Ui) -> bool {
     clicked
 }
 
-fn draw_welcome(ui: &mut Ui) {
-    let rect = ui.max_rect();
-    let center = rect.center();
+fn paint_logo(ui: &Ui, logo: &egui::TextureHandle, center: egui::Pos2) {
+    let rect = Rect::from_center_size(center, Vec2::splat(88.0));
+    let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
+    ui.painter().image(logo.id(), rect, whole, Color32::WHITE);
+}
+
+fn draw_welcome(ui: &mut Ui, logo: &egui::TextureHandle) {
+    let center = ui.max_rect().center();
+    paint_logo(ui, logo, center - vec2(0.0, 104.0));
     let painter = ui.painter();
-    let faint = Color32::from_rgb(58, 58, 60);
-    w::paint_icon(
-        painter,
-        center - vec2(0.0, 120.0),
-        icon::GIT_BRANCH,
-        110.0,
-        faint,
-    );
 
     let rows = [
         ("Go to File", KEY_QUICK_OPEN),
@@ -2600,14 +2645,18 @@ fn draw_welcome(ui: &mut Ui) {
 
 fn draw_notice(ui: &mut Ui, glyph: &str, title: &str, detail: &str) {
     let center = ui.available_rect_before_wrap().center();
-    let painter = ui.painter();
     w::paint_icon(
-        painter,
+        ui.painter(),
         center - vec2(0.0, 44.0),
         glyph,
         40.0,
         theme::TEXT_DISABLED,
     );
+    paint_message(ui, center, title, detail);
+}
+
+fn paint_message(ui: &Ui, center: egui::Pos2, title: &str, detail: &str) {
+    let painter = ui.painter();
     painter.text(
         center,
         Align2::CENTER_CENTER,
@@ -2632,13 +2681,49 @@ mod tests {
     fn starting_at_the_top_of_the_disk_opens_no_folder() {
         let dir = |s: &str| Some(PathBuf::from(s));
         // Double-click in Finder.
-        assert_eq!(start_folder(None, dir("/")), None);
-        assert_eq!(start_folder(None, None), None);
+        assert_eq!(start_folder(None, dir("/"), &[]), None);
+        assert_eq!(start_folder(None, None, &[]), None);
         // Started from a terminal inside a project.
-        assert_eq!(start_folder(None, dir("/a/project")), dir("/a/project"));
+        assert_eq!(
+            start_folder(None, dir("/a/project"), &[]),
+            dir("/a/project")
+        );
         // A folder that was asked for always wins, even the whole disk.
-        assert_eq!(start_folder(dir("/a/repo"), dir("/")), dir("/a/repo"));
-        assert_eq!(start_folder(dir("/"), dir("/a/project")), dir("/"));
+        assert_eq!(start_folder(dir("/a/repo"), dir("/"), &[]), dir("/a/repo"));
+        assert_eq!(start_folder(dir("/"), dir("/a/project"), &[]), dir("/"));
+    }
+
+    #[test]
+    fn starting_in_a_windows_system_folder_opens_no_folder() {
+        let dir = |p: &str| Some(PathBuf::from(p));
+        let system = [PathBuf::from("/Apps/Twigbird")];
+        assert_eq!(start_folder(None, dir("/apps/twigbird"), &system), None);
+        // Anything else still opens, and so does a folder that was asked for.
+        let inside = dir("/Apps/Twigbird/project");
+        assert_eq!(start_folder(None, inside.clone(), &system), inside);
+        let asked = dir("/Apps/Twigbird");
+        assert_eq!(start_folder(asked.clone(), None, &system), asked);
+    }
+
+    #[test]
+    fn git_housekeeping_does_not_refresh_the_app() {
+        for noise in [
+            "/repo/.git/index.lock",
+            "/repo/.git/objects/ab/12",
+            r"C:\repo\.git\index.lock",
+            r"C:/repo\.git\objects\ab\12",
+            r"C:\repo\.git\logs\HEAD",
+        ] {
+            assert!(is_git_noise(Path::new(noise)), "{noise}");
+        }
+        for change in [
+            "/repo/.git/HEAD",
+            r"C:\repo\.git\index",
+            r"C:\repo\src\main.rs",
+            r"C:\repo\Cargo.lock",
+        ] {
+            assert!(!is_git_noise(Path::new(change)), "{change}");
+        }
     }
 
     #[test]

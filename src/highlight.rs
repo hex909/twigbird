@@ -41,7 +41,7 @@ fn dark_theme() -> Theme {
         a: 255,
     };
     Theme {
-        name: Some("GitScope Dark".to_string()),
+        name: Some("Twigbird Dark".to_string()),
         author: None,
         settings: ThemeSettings {
             foreground: Some(color(0xD4D4D4)),

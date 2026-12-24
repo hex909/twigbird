@@ -1,4 +1,5 @@
 pub mod app;
+pub mod brand;
 pub mod code_view;
 pub mod diff;
 pub mod explorer;

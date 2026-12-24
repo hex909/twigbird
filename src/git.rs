@@ -88,6 +88,19 @@ pub struct UndoRecord {
     pub mode: UndoMode,
 }
 
+fn git_command() -> Command {
+    #[allow(unused_mut)]
+    let mut command = Command::new("git");
+    // Each run of git would flash a console window on Windows.
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        command.creation_flags(CREATE_NO_WINDOW);
+    }
+    command
+}
+
 #[derive(Debug, Clone)]
 pub struct GitRepo {
     pub root: PathBuf,
@@ -99,7 +112,7 @@ impl GitRepo {
     }
 
     pub fn discover(path: &Path) -> Self {
-        if let Ok(out) = Command::new("git")
+        if let Ok(out) = git_command()
             .arg("-C")
             .arg(path)
             .args(["rev-parse", "--show-toplevel"])
@@ -120,7 +133,7 @@ impl GitRepo {
     }
 
     fn run_git(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let out = Command::new("git")
+        let out = git_command()
             .arg("-C")
             .arg(&self.root)
             // Keep `git status` from touching the index: the file watcher would
@@ -147,7 +160,7 @@ impl GitRepo {
     }
 
     pub fn is_git_repo(&self) -> bool {
-        Command::new("git")
+        git_command()
             .arg("-C")
             .arg(&self.root)
             .args(["rev-parse", "--is-inside-work-tree"])

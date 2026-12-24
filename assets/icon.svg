@@ -1,0 +1,17 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 512 512">
+  <title>Twigbird</title>
+  <rect width="512" height="512" rx="116" fill="#1C5E4C"/>
+  <g transform="translate(256 256) scale(1.06) translate(-256 -286)">
+    <!-- Branch with commits -->
+    <path d="M92 366H420M170 366C234 366 222 430 284 430H338" fill="none" stroke="#F8EFDA" stroke-width="30" stroke-linecap="round"/>
+    <circle cx="92" cy="366" r="30" fill="#F8EFDA"/>
+    <circle cx="420" cy="366" r="30" fill="#F8EFDA"/>
+    <circle cx="352" cy="430" r="30" fill="#8FDDB2"/>
+    <!-- Bird: tail, body, beak, wing, eye -->
+    <path d="M178 262L70 206L112 300L196 330Z" fill="#E2703A"/>
+    <circle cx="262" cy="234" r="119" fill="#F6934B"/>
+    <path d="M366 194L436 226L372 258Z" fill="#FFD45E"/>
+    <path d="M172 214C236 196 290 228 292 306C224 318 176 284 172 214Z" fill="#C9552A"/>
+    <circle cx="318" cy="200" r="18" fill="#12382E"/>
+  </g>
+</svg>

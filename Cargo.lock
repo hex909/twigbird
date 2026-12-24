@@ -1402,28 +1402,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "gitscope"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "eframe",
- "egui-phosphor",
- "egui_extras",
- "ignore",
- "memchr",
- "notify",
- "nucleo-matcher",
- "objc2 0.5.3",
- "objc2-app-kit 0.2.2",
- "objc2-foundation 0.2.2",
- "regex",
- "rfd",
- "similar",
- "syntect",
- "tempfile",
-]
-
-[[package]]
 name = "gl_generator"
 version = "0.14.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3582,6 +3560,28 @@ name = "ttf-parser"
 version = "0.25.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2df906b07856748fa3f6e0ad0cbaa047052d4a7dd609e231c4f72cee8c36f31"
+
+[[package]]
+name = "twigbird"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "eframe",
+ "egui-phosphor",
+ "egui_extras",
+ "ignore",
+ "memchr",
+ "notify",
+ "nucleo-matcher",
+ "objc2 0.5.3",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+ "regex",
+ "rfd",
+ "similar",
+ "syntect",
+ "tempfile",
+]
 
 [[package]]
 name = "type-map"
