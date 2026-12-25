@@ -6,6 +6,7 @@
 use std::collections::VecDeque;
 use std::ops::Range;
 
+use eframe::egui::os::OperatingSystem;
 use eframe::egui::{Event, EventFilter, Id, ImeEvent, Key, Modifiers, Ui};
 
 use crate::code_area::{asked_selection, copy, is_mac_ctrl, Ruler, Selection};
@@ -298,7 +299,7 @@ impl Editing<'_> {
             Key::Backspace if modifiers.mac_cmd => self.delete(Self::line_start),
             Key::Backspace if modifiers.alt || modifiers.ctrl => self.delete(previous_word),
             Key::Backspace => self.delete(previous_char),
-            Key::Delete if modifiers.shift && cfg!(target_os = "windows") => {}
+            Key::Delete if modifiers.shift && self.ui.ctx().os() == OperatingSystem::Windows => {}
             Key::Delete if modifiers.mac_cmd => self.delete(Self::line_end),
             Key::Delete if modifiers.alt || modifiers.ctrl => self.delete(next_word),
             Key::Delete => self.delete(next_char),
