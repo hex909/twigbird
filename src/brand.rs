@@ -6,7 +6,7 @@ pub const NAME: &str = "Twigbird";
 
 const ICON: &[u8] = include_bytes!("../assets/icon.png");
 /// Mac icons keep an empty margin around the shape, like the others in the Dock.
-const ICON_MAC: &[u8] = include_bytes!("../assets/icon-mac.png");
+pub(crate) const ICON_MAC: &[u8] = include_bytes!("../assets/icon-mac.png");
 
 /// Icon for the window, the taskbar and the Dock.
 pub fn window_icon() -> egui::IconData {

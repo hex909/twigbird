@@ -2,7 +2,7 @@ use std::fs;
 use std::path::Path;
 use std::process::Command;
 
-use twigbird::diff::{compute_diff, LineKind};
+use twigbird::diff::{compute_diff};
 use twigbird::explorer::FileExplorer;
 use twigbird::git::{GitFileStatus, GitRepo, UndoMode, UndoRecord};
 use twigbird::search::{collect_project_files, fuzzy_match_files, search_text, SearchParams};
@@ -165,15 +165,17 @@ fn test_diff_side_by_side_and_word_emphasis() {
 
     assert_eq!(diff.additions, 2);
     assert_eq!(diff.deletions, 1);
-    assert_eq!(diff.side_by_side.len(), 3);
+    assert_eq!(diff.split_rows(), 3);
 
     // Row 1 is the modified line with word-level emphasis on 20 vs 99
-    let row1_left = diff.side_by_side[1].left.as_ref().unwrap();
-    let row1_right = diff.side_by_side[1].right.as_ref().unwrap();
-    assert_eq!(row1_left.kind, LineKind::Removed);
-    assert_eq!(row1_right.kind, LineKind::Added);
-    assert!(row1_left.segments.iter().any(|s| s.emphasized && s.text.contains("20")));
-    assert!(row1_right.segments.iter().any(|s| s.emphasized && s.text.contains("99")));
+    let row = diff.split_row(1);
+    let (left, right) = (row.left.unwrap(), row.right.unwrap());
+    assert!(row.changed);
+    let [removed, added] = diff.changed_words(left, right);
+    let old_line = diff.old.line(left);
+    let new_line = diff.new.line(right);
+    assert!(removed.into_iter().any(|words| old_line[words].contains("20")));
+    assert!(added.into_iter().any(|words| new_line[words].contains("99")));
 }
 
 #[test]

@@ -1165,11 +1165,7 @@ dependencies = [
 [[package]]
 name = "fancy-regex"
 version = "0.16.2"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "998b056554fbe42e03ae0e152895cd1a7e1002aec800fdc6635d20270260c46f"
 dependencies = [
- "bit-set",
- "regex-automata",
  "regex-syntax",
 ]
 
@@ -3568,19 +3564,24 @@ dependencies = [
  "anyhow",
  "eframe",
  "egui-phosphor",
+ "egui-winit",
  "egui_extras",
  "ignore",
+ "libc",
  "memchr",
  "notify",
  "nucleo-matcher",
  "objc2 0.5.3",
  "objc2-app-kit 0.2.2",
  "objc2-foundation 0.2.2",
+ "objc2-metal",
+ "objc2-quartz-core",
  "regex",
  "rfd",
  "similar",
  "syntect",
  "tempfile",
+ "winit",
 ]
 
 [[package]]

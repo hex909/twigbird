@@ -201,10 +201,10 @@ fn fonts() -> FontDefinitions {
         ),
         ("system-code", FontFamily::Monospace, &code[..], centered),
     ] {
-        if let Some(bytes) = paths.iter().find_map(|p| std::fs::read(p).ok()) {
+        if let Some(bytes) = paths.iter().find_map(|p| map_file(p)) {
             fonts.font_data.insert(
                 name.to_owned(),
-                Arc::new(FontData::from_owned(bytes).tweak(tweak)),
+                Arc::new(FontData::from_static(bytes).tweak(tweak)),
             );
             fonts
                 .families
@@ -214,4 +214,29 @@ fn fonts() -> FontDefinitions {
         }
     }
     fonts
+}
+
+/// The bytes of a font, which stays in use until the app ends.
+#[cfg(target_os = "macos")]
+fn map_file(path: &str) -> Option<&'static [u8]> {
+    use std::os::fd::AsRawFd;
+
+    let file = std::fs::File::open(path).ok()?;
+    let len = usize::try_from(file.metadata().ok()?.len()).ok()?;
+    if len == 0 {
+        return None;
+    }
+    // Leaves the font in the file, where it takes no memory of ours.
+    // SAFETY: fonts of the system don't change, and this is never unmapped.
+    unsafe {
+        let (read, private) = (libc::PROT_READ, libc::MAP_PRIVATE);
+        let start = libc::mmap(std::ptr::null_mut(), len, read, private, file.as_raw_fd(), 0);
+        (start != libc::MAP_FAILED).then(|| std::slice::from_raw_parts(start.cast(), len))
+    }
+}
+
+/// The bytes of a font, which stays in use until the app ends.
+#[cfg(not(target_os = "macos"))]
+fn map_file(path: &str) -> Option<&'static [u8]> {
+    std::fs::read(path).ok().map(|bytes| &*bytes.leak())
 }

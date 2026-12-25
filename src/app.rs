@@ -14,10 +14,10 @@ use egui_phosphor::regular as icon;
 use notify::{Event, RecommendedWatcher, RecursiveMode, Watcher};
 
 use crate::brand;
-use crate::code_view::{self, DiffRender};
+use crate::code_view;
 use crate::diff::{ComputedDiff, DiffViewMode};
 use crate::explorer::FileExplorer;
-use crate::git::{
+use crate::git::{MAX_CHANGES, 
     ChangedFile, CommitFileChange, CommitInfo, GitFileStatus, GitRepo, GitStatus, UndoMode,
     UndoRecord,
 };
@@ -80,7 +80,6 @@ enum BgMessage {
     DiffComputed {
         target: DiffTarget,
         diff: ComputedDiff,
-        render: DiffRender,
     },
     FsChanged,
 }
@@ -242,22 +241,29 @@ pub struct TwigbirdApp {
     last_fs_event: Option<Instant>,
 }
 
+#[cfg(not(all(target_os = "macos", target_arch = "aarch64")))]
+impl eframe::App for TwigbirdApp {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.show(ctx);
+    }
+}
+
 impl TwigbirdApp {
-    pub fn new(cc: &eframe::CreationContext<'_>, folder: Option<PathBuf>) -> Self {
-        theme::apply(&cc.egui_ctx);
+    pub fn new(ctx: &egui::Context, folder: Option<PathBuf>) -> Self {
+        theme::apply(ctx);
         if !OWN_TITLE_BAR {
             // Otherwise a light system puts a white title bar on the dark window.
             let dark = ViewportCommand::SetTheme(egui::SystemTheme::Dark);
-            cc.egui_ctx.send_viewport_cmd(dark);
+            ctx.send_viewport_cmd(dark);
         }
-        quit_guard::install(&cc.egui_ctx);
+        quit_guard::install(ctx);
 
         let (bg_tx, bg_rx) = mpsc::channel();
 
         let mut app = Self {
             explorer: FileExplorer::new(PathBuf::new()),
             root: None,
-            logo: brand::load_logo(&cc.egui_ctx),
+            logo: brand::load_logo(ctx),
             repo: GitRepo::new(PathBuf::new()),
             highlighter: Arc::new(SyntaxHighlighter::default()),
             sidebar_tab: SidebarTab::Explorer,
@@ -294,7 +300,7 @@ impl TwigbirdApp {
         };
 
         if let Some(dir) = folder {
-            app.open_workspace(&cc.egui_ctx, dir);
+            app.open_workspace(ctx, dir);
         }
         app
     }
@@ -379,7 +385,6 @@ impl TwigbirdApp {
 
     fn trigger_diff(&self, ctx: &egui::Context, target: DiffTarget) {
         let repo = self.repo.clone();
-        let highlighter = self.highlighter.clone();
         self.spawn(ctx, move || {
             let diff = match &target {
                 DiffTarget::Unstaged { path, old_path } => {
@@ -394,12 +399,7 @@ impl TwigbirdApp {
                     old_path,
                 } => repo.diff_commit_file(commit_hash, path, old_path.as_deref()),
             };
-            let render = DiffRender::new(&diff, &highlighter);
-            BgMessage::DiffComputed {
-                target,
-                diff,
-                render,
-            }
+            BgMessage::DiffComputed { target, diff }
         });
     }
 
@@ -415,9 +415,7 @@ impl TwigbirdApp {
                             self.selected_commit_files = None;
                         }
                     }
-                    for target in self.tabs.live_diff_targets() {
-                        self.trigger_diff(ctx, target);
-                    }
+                    self.tabs.outdate_diffs();
                 }
                 BgMessage::SearchDone(res) => {
                     self.searching = false;
@@ -441,11 +439,7 @@ impl TwigbirdApp {
                         self.selected_commit_files = Some(files);
                     }
                 }
-                BgMessage::DiffComputed {
-                    target,
-                    diff,
-                    render,
-                } => self.tabs.set_diff(&target, diff, render),
+                BgMessage::DiffComputed { target, diff } => self.tabs.set_diff(&target, diff),
                 BgMessage::FsChanged => self.last_fs_event = Some(Instant::now()),
             }
         }
@@ -456,7 +450,7 @@ impl TwigbirdApp {
             if elapsed >= FS_SETTLE {
                 self.last_fs_event = None;
                 self.explorer.refresh();
-                self.tabs.sync_files_with_disk(&self.highlighter);
+                self.tabs.sync_files_with_disk();
                 self.trigger_git_refresh(ctx);
                 self.trigger_index_files(ctx);
             } else {
@@ -507,7 +501,6 @@ impl TwigbirdApp {
 
     /// Returns true if the tab ended up saved.
     fn save_tab(&mut self, ctx: &egui::Context, id: u64, overwrite: bool) -> bool {
-        let highlighter = self.highlighter.clone();
         let Some(file) = self.tabs.get_mut(id).and_then(|t| t.as_file_mut()) else {
             return true;
         };
@@ -515,7 +508,7 @@ impl TwigbirdApp {
             return true;
         }
         let name = file.rel_path.clone();
-        match file.save(&highlighter, overwrite) {
+        match file.save(overwrite) {
             Ok(SaveOutcome::Saved) => {
                 self.tabs.pin(id);
                 self.show_info(format!("Saved {name}"));
@@ -589,7 +582,7 @@ impl TwigbirdApp {
             }
             Action::RefreshExplorer => {
                 self.explorer.refresh();
-                self.tabs.sync_files_with_disk(&self.highlighter);
+                self.tabs.sync_files_with_disk();
                 self.trigger_git_refresh(ctx);
             }
             Action::RefreshGit => self.trigger_git_refresh(ctx),
@@ -600,13 +593,11 @@ impl TwigbirdApp {
             Action::ToggleDir(path) => self.explorer.toggle_dir(&path),
             Action::OpenFile { path, line, pin } => {
                 if let Some(root) = &self.root {
-                    self.tabs
-                        .open_file(root, &path, &self.highlighter, line, pin);
+                    self.tabs.open_file(root, &path, line, pin);
                 }
             }
             Action::OpenDiff { target, pin } => {
-                self.tabs.open_diff(target.clone(), pin);
-                self.trigger_diff(ctx, target);
+                self.tabs.open_diff(target, pin);
             }
             Action::ViewWorkingDiff(path) => {
                 let find = |files: &[ChangedFile]| files.iter().find(|f| f.path == path).cloned();
@@ -700,16 +691,15 @@ impl TwigbirdApp {
                 }
             }
             Action::ToggleEdit(id) => {
-                let highlighter = self.highlighter.clone();
                 self.tabs.pin(id);
                 if let Some(file) = self.tabs.get_mut(id).and_then(|t| t.as_file_mut()) {
-                    file.toggle_edit(&highlighter);
+                    file.toggle_edit();
                 }
             }
             Action::SetDiffMode(mode) => {
                 self.diff_mode = mode;
                 if let Some(TabKind::Diff(d)) = self.tabs.active_mut().map(|t| &mut t.kind) {
-                    d.scroll.jump_to_change = true;
+                    d.view.jump_to_change = true;
                 }
             }
             Action::Ask(confirm) => self.confirm = Some(confirm),
@@ -717,9 +707,8 @@ impl TwigbirdApp {
     }
 
     fn reload_tab(&mut self, id: u64) {
-        let highlighter = self.highlighter.clone();
         if let Some(file) = self.tabs.get_mut(id).and_then(|t| t.as_file_mut()) {
-            file.reload(&highlighter);
+            file.reload();
         }
     }
 
@@ -853,7 +842,9 @@ impl TwigbirdApp {
             .frame(Frame::none().fill(theme::BG_SHELL))
             .show(ctx, |ui| {
                 ui.spacing_mut().item_spacing = Vec2::ZERO;
-                let changes = self.git_status.staged.len() + self.git_status.unstaged.len();
+                let git = &self.git_status;
+                let changes = git.staged.len() + git.more_staged;
+                let changes = changes + git.unstaged.len() + git.more_unstaged;
                 let items = [
                     (
                         SidebarTab::Explorer,
@@ -964,9 +955,9 @@ impl TwigbirdApp {
                     if let Some(TabKind::File(file)) = self.tabs.active().map(|t| &t.kind) {
                         if file.body == FileBody::Text {
                             item(self.highlighter.language_name(&file.rel_path).to_string());
-                            match file.cursor {
+                            match file.cursor() {
                                 Some((line, col)) => item(format!("Ln {line}, Col {col}")),
-                                None => item(format!("{} lines", file.read_jobs.len())),
+                                None => item(format!("{} lines", file.text().written_lines())),
                             }
                             if file.read_only {
                                 item("Read-only (not UTF-8)".to_string());
@@ -1050,13 +1041,17 @@ impl TwigbirdApp {
             .auto_shrink([false, false])
             .show_rows(ui, theme::LIST_ROW, rows.len(), |ui, range| {
                 for row in &rows[range] {
+                    if row.rel_path.is_empty() {
+                        hint(ui, row.name);
+                        continue;
+                    }
                     let status = if row.is_dir {
-                        FileExplorer::folder_status(&row.rel_path, &self.git_status.file_map)
+                        FileExplorer::folder_status(row.rel_path, &self.git_status.file_map)
                     } else {
-                        self.git_status.file_map.get(&row.rel_path).copied()
+                        self.git_status.file_map.get(row.rel_path).copied()
                     };
-                    let selected = !row.is_dir && active_path == Some(row.rel_path.as_str());
-                    let resp = w::list_row(ui, theme::LIST_ROW, selected, &row.name);
+                    let selected = !row.is_dir && active_path == Some(row.rel_path);
+                    let resp = w::list_row(ui, theme::LIST_ROW, selected, row.name);
                     let rect = resp.rect;
                     let y = rect.center().y;
                     let painter = ui.painter();
@@ -1084,7 +1079,7 @@ impl TwigbirdApp {
                         };
                         (glyph, theme::TEXT_MUTED)
                     } else {
-                        w::file_icon(&row.name)
+                        w::file_icon(row.name)
                     };
                     w::paint_icon(painter, pos2(x + 8.0, y), glyph, 16.0, glyph_color);
                     x += 22.0;
@@ -1094,7 +1089,7 @@ impl TwigbirdApp {
                         painter,
                         pos2(x, y),
                         rect.right() - 28.0,
-                        Text::new(&row.name, 13.0, color),
+                        Text::new(row.name, 13.0, color),
                     );
                     if let Some(st) = status {
                         let center = pos2(rect.right() - 16.0, y);
@@ -1113,11 +1108,11 @@ impl TwigbirdApp {
 
                     if row.is_dir {
                         if resp.clicked() {
-                            actions.push(Action::ToggleDir(row.rel_path.clone()));
+                            actions.push(Action::ToggleDir(row.rel_path.to_owned()));
                         }
                     } else if resp.clicked() || resp.double_clicked() {
                         actions.push(Action::OpenFile {
-                            path: row.rel_path.clone(),
+                            path: row.rel_path.to_owned(),
                             line: None,
                             pin: resp.double_clicked(),
                         });
@@ -1473,17 +1468,18 @@ impl TwigbirdApp {
 
     fn draw_changes(&self, ui: &mut Ui, section: Section, actions: &mut Vec<Action>) {
         let staged = section == Section::Staged;
-        let (title, files) = if staged {
-            ("Staged Changes", &self.git_status.staged)
+        let git = &self.git_status;
+        let (title, files, more) = if staged {
+            ("Staged Changes", &git.staged, git.more_staged)
         } else {
-            ("Changes", &self.git_status.unstaged)
+            ("Changes", &git.unstaged, git.more_unstaged)
         };
         let open = !self.closed_sections.contains(&section);
 
         let header = w::section_header(ui, title, open);
         let rect = header.rect;
         let y = rect.center().y;
-        let left = w::count_badge(ui.painter(), rect.right() - 8.0, y, files.len());
+        let left = w::count_badge(ui.painter(), rect.right() - 8.0, y, files.len() + more);
         let all_id = header.id.with("all");
         if w::shows_buttons(ui, &header, &[all_id]) && !files.is_empty() {
             let (glyph, tip, action) = if staged {
@@ -1506,7 +1502,8 @@ impl TwigbirdApp {
             hint(ui, "No changes.");
         }
 
-        for file in files {
+        let list = visible_rows(ui, files.len());
+        for file in &files[list.shown.clone()] {
             let resp = file_row(ui, &file.path, None, 0.0, |ui, row| {
                 let rect = row.rect;
                 let y = rect.center().y;
@@ -1565,6 +1562,10 @@ impl TwigbirdApp {
                     pin: resp.double_clicked(),
                 });
             }
+        }
+        list.end(ui);
+        if more > 0 {
+            hint(ui, &format!("{more} more are not shown."));
         }
     }
 
@@ -1665,7 +1666,8 @@ impl TwigbirdApp {
                 None => hint_at(ui, 24.0, "Loading…"),
                 Some(files) if files.is_empty() => hint_at(ui, 24.0, "No file changes."),
                 Some(files) => {
-                    for file in files {
+                    let list = visible_rows(ui, files.len());
+                    for file in &files[list.shown.clone()] {
                         let resp = file_row(ui, &file.path, None, 20.0, |ui, row| {
                             let rect = row.rect;
                             ui.painter().text(
@@ -1689,6 +1691,10 @@ impl TwigbirdApp {
                             });
                         }
                     }
+                    list.end(ui);
+                    if files.len() == MAX_CHANGES {
+                        hint_at(ui, 24.0, "More files are not shown.");
+                    }
                 }
             }
             if idx < last {
@@ -1701,7 +1707,13 @@ impl TwigbirdApp {
 
     // ---- Editor area ----------------------------------------------------
 
-    fn draw_editor_area(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+    /// `ready` says whether the text of the active tab is there.
+    fn draw_editor_area(
+        &mut self,
+        ctx: &egui::Context,
+        ready: std::io::Result<()>,
+        actions: &mut Vec<Action>,
+    ) {
         egui::CentralPanel::default()
             .frame(Frame::none().fill(theme::BG_EDITOR))
             .show(ctx, |ui| {
@@ -1724,6 +1736,11 @@ impl TwigbirdApp {
                 let Some(tab) = self.tabs.active_mut() else {
                     return;
                 };
+                if let Err(err) = ready {
+                    let detail = err.to_string();
+                    draw_notice(ui, icon::WARNING, "This file could not be opened", &detail);
+                    return;
+                }
                 let id = tab.id;
                 match &mut tab.kind {
                     TabKind::File(file) => match &file.body {
@@ -1746,20 +1763,23 @@ impl TwigbirdApp {
                             if code_view::show_editor(ui, id, file, &highlighter) {
                                 tab.preview = false;
                             }
+                            if let Some(notice) = file.notice.take() {
+                                self.show_error(notice);
+                            }
                         }
-                        FileBody::Text => code_view::show_reader(ui, id, file),
+                        FileBody::Text => code_view::show_reader(ui, id, file, &highlighter),
                     },
                     TabKind::Diff(diff) => match &diff.loaded {
                         None => {
                             ui.centered_and_justified(|ui| ui.spinner());
                         }
-                        Some((computed, _)) if computed.is_binary => draw_notice(
+                        Some(computed) if computed.is_binary => draw_notice(
                             ui,
                             icon::FILE,
                             "No text diff",
                             "This file is binary or too large to compare.",
                         ),
-                        Some((computed, _)) if computed.additions + computed.deletions == 0 => {
+                        Some(computed) if computed.additions + computed.deletions == 0 => {
                             draw_notice(
                                 ui,
                                 icon::CHECK_CIRCLE,
@@ -1767,9 +1787,9 @@ impl TwigbirdApp {
                                 "Both versions have the same text.",
                             )
                         }
-                        Some((computed, render)) => {
+                        Some(computed) => {
                             ui.push_id(id, |ui| {
-                                code_view::show_diff(ui, computed, render, mode, &mut diff.scroll);
+                                code_view::show_diff(ui, computed, &highlighter, mode, &mut diff.view);
                             });
                         }
                     },
@@ -1960,7 +1980,7 @@ impl TwigbirdApp {
                         actions.push(Action::SetDiffMode(mode));
                     }
                 }
-                if let Some((computed, _)) = &diff.loaded {
+                if let Some(computed) = &diff.loaded {
                     right.add_space(8.0);
                     for (text, color) in [
                         (format!("−{}", computed.deletions), theme::GIT_DELETED),
@@ -2241,7 +2261,7 @@ impl TwigbirdApp {
                 let r = self.repo.discard_file(&path, status);
                 self.git_op(ctx, r.map(|_| Some(format!("Discarded changes to {path}"))));
                 self.explorer.refresh();
-                self.tabs.sync_files_with_disk(&self.highlighter);
+                self.tabs.sync_files_with_disk();
             }
             Confirm::RevertCommit { hash, .. } => {
                 let r = self.repo.revert_commit(&hash);
@@ -2316,9 +2336,18 @@ impl TwigbirdApp {
     }
 }
 
-impl eframe::App for TwigbirdApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+impl TwigbirdApp {
+    /// Draws the window and does what the user asked for.
+    pub fn show(&mut self, ctx: &egui::Context) {
         self.process_bg_messages(ctx);
+        // Before anything is drawn: the status bar also shows something about the text.
+        let ready = self.tabs.make_room();
+        if let Some(target) = self.tabs.next_diff() {
+            self.trigger_diff(ctx, target);
+        }
+        if let Some(tab) = self.tabs.active() {
+            Arc::make_mut(&mut self.highlighter).switch_to(tab.path());
+        }
 
         let mut actions = Vec::new();
         self.handle_shortcuts(ctx, &mut actions);
@@ -2326,7 +2355,7 @@ impl eframe::App for TwigbirdApp {
         self.draw_status_bar(ctx, &mut actions);
         self.draw_activity_bar(ctx, &mut actions);
         self.draw_sidebar(ctx, &mut actions);
-        self.draw_editor_area(ctx, &mut actions);
+        self.draw_editor_area(ctx, ready, &mut actions);
         self.draw_quick_open(ctx, &mut actions);
         self.draw_confirm(ctx);
         self.draw_toast(ctx);
@@ -2373,6 +2402,35 @@ fn activity_button(ui: &mut Ui, glyph: &str, tip: &str, active: bool, count: usi
         painter.galley(pill.center() - galley.size() / 2.0, galley, Color32::WHITE);
     }
     resp.on_hover_text(tip).clicked()
+}
+
+/// The part of a long list that is in sight.
+struct VisibleRows {
+    shown: std::ops::Range<usize>,
+    count: usize,
+}
+
+/// Leaves room for the rows above the ones in sight. Those should be drawn next.
+fn visible_rows(ui: &mut Ui, count: usize) -> VisibleRows {
+    let (top, clip) = (ui.cursor().top(), ui.clip_rect());
+    let row = |y: f32| ((y - top) / theme::LIST_ROW).max(0.0);
+    let first = (row(clip.top()).floor() as usize).min(count);
+    let end = (row(clip.bottom()).ceil() as usize).clamp(first, count);
+    ui.add_space(first as f32 * theme::LIST_ROW);
+    ui.skip_ahead_auto_ids(first);
+    VisibleRows {
+        shown: first..end,
+        count,
+    }
+}
+
+impl VisibleRows {
+    /// Leaves room for the rows below.
+    fn end(self, ui: &mut Ui) {
+        let rest = self.count - self.shown.end;
+        ui.add_space(rest as f32 * theme::LIST_ROW);
+        ui.skip_ahead_auto_ids(rest);
+    }
 }
 
 /// Row with a file icon, its name and its folder. `right` paints the right side
@@ -2765,5 +2823,92 @@ mod tests {
         assert_eq!(match_preview(&found("short...", 300, 310)).text, "short...");
         // Offsets inside a multi-byte character must not panic.
         assert_eq!(match_preview(&found("é é", 1, 2)).text, "é é");
+    }
+
+    /// Clicks and types around for a while in large files, which come and go from memory.
+    #[test]
+    fn nothing_gets_lost_while_switching_between_large_files() {
+        use std::process::Command;
+        let dir = tempfile::TempDir::new().unwrap();
+        let names = ["a.rs", "b.rs", "c.txt", "d.md", "small.rs"];
+        for (i, name) in names.iter().enumerate() {
+            let lines = if i == 4 { 5 } else { 30_000 };
+            let text = "let größe = 1; // some code\n".repeat(lines);
+            std::fs::write(dir.path().join(name), text).unwrap();
+        }
+        let git = |args: &[&str]| {
+            let git = Command::new("git").arg("-C").arg(dir.path()).args(args).output();
+            assert!(git.unwrap().status.success());
+        };
+        git(&["init", "-q"]);
+        git(&["add", "a.rs", "small.rs"]);
+        std::fs::write(dir.path().join("a.rs"), "new\n".repeat(30_000)).unwrap();
+
+        let ctx = egui::Context::default();
+        let mut app = TwigbirdApp::new(&ctx, Some(dir.path().to_path_buf()));
+        let mut seed = 3u32;
+        let mut random = |below: usize| {
+            seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12_345);
+            (seed >> 16) as usize % below
+        };
+        let mut texts: std::collections::HashMap<u64, String> = Default::default();
+        for step in 0..400 {
+            let modifiers = [Modifiers::NONE, Modifiers::COMMAND, Modifiers::SHIFT][random(3)];
+            let key = [Key::Backspace, Key::Enter, Key::A, Key::Z, Key::ArrowUp, Key::End];
+            let mut events = Vec::new();
+            match random(4) {
+                0 => events.push(egui::Event::Text("ö".into())),
+                1 => events.push(egui::Event::Key {
+                    key: key[random(key.len())],
+                    physical_key: None,
+                    pressed: true,
+                    repeat: false,
+                    modifiers,
+                }),
+                2 => events.push(egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Page,
+                    delta: vec2(0.0, random(9) as f32 - 4.0),
+                    modifiers: Modifiers::NONE,
+                }),
+                _ => events.push(egui::Event::PointerMoved(pos2(700.0, 300.0))),
+            }
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(1200.0, 700.0))),
+                time: Some(step as f64 * 0.02),
+                modifiers,
+                events,
+                ..Default::default()
+            };
+            let _ = ctx.run(input, |ctx| app.show(ctx));
+
+            if let Some(tab) = app.tabs.active_mut() {
+                let id = tab.id;
+                if let Some(file) = tab.as_file_mut() {
+                    file.bring_back().unwrap();
+                    texts.insert(id, file.text().as_str().to_owned());
+                }
+            }
+            if step % 4 == 0 {
+                let path = names[random(names.len())].to_owned();
+                let target = DiffTarget::Unstaged { path: path.clone(), old_path: None };
+                let (line, pin) = (Some(random(30_000)), true);
+                let action = match (random(6), app.tabs.active_id()) {
+                    (0, _) => Action::OpenDiff { target, pin },
+                    (1 | 2, Some(id)) => Action::ToggleEdit(id),
+                    (3, _) => Action::SetDiffMode(DiffViewMode::Inline),
+                    _ => Action::OpenFile { path, line, pin },
+                };
+                app.apply(&ctx, action);
+            }
+            for (id, text) in &texts {
+                if let Some(file) = app.tabs.get_mut(*id).and_then(|tab| tab.as_file_mut()) {
+                    if random(20) == 0 {
+                        file.bring_back().unwrap();
+                        assert!(file.text().as_str() == text, "{} in step {step}", file.rel_path);
+                    }
+                }
+            }
+        }
+        assert!(app.tabs.dirty_ids().len() > 1, "the test edited too little");
     }
 }
