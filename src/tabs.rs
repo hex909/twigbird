@@ -880,11 +880,25 @@ mod tests {
     fn large_files_are_neither_read_nor_edited() {
         let dir = project();
         let path = dir.path().join("a.txt");
-        File::create(&path).unwrap().set_len(1 << 40).unwrap();
+        // Far more than fits into memory. Windows keeps room on the disk for all of it, the
+        // others for nothing.
+        let huge = if cfg!(windows) { 1 << 30 } else { 1 << 40 };
+        File::create(&path).unwrap().set_len(huge).unwrap();
         let mut tabs = TabSet::default();
         let a = open(&mut tabs, &dir, "a.txt");
         assert_eq!(file(&mut tabs, a).body, FileBody::Unsupported);
         tabs.sync_files_with_disk();
+        assert_eq!(file(&mut tabs, a).body, FileBody::Unsupported);
+
+        // The limit itself still opens, one byte more does not.
+        for (len, body) in [
+            (MAX_OPEN_BYTES, FileBody::Text),
+            (MAX_OPEN_BYTES + 1, FileBody::Unsupported),
+        ] {
+            fs::write(&path, "x".repeat(len)).unwrap();
+            tabs.sync_files_with_disk();
+            assert_eq!(file(&mut tabs, a).body, body, "{len} bytes");
+        }
 
         fs::write(&path, "small").unwrap();
         tabs.sync_files_with_disk();
