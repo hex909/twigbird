@@ -1,6 +1,6 @@
 [package]
 name = "twigbird"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "Lightweight native Rust VS Code-style file explorer, fast search, and full Git workbench"
 license = "MIT"
