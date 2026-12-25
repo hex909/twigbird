@@ -1,0 +1,95 @@
+---
+import { apps, checked, measured, rows } from '../data/compare';
+
+const versions = new Intl.ListFormat('en-GB').format(apps.map(({ name, version }) => `${name} ${version}`));
+
+// On phones the label sits above its three values. The roles keep this a table
+// for screen readers, which the grid layout would otherwise take away.
+const grid = 'grid grid-cols-3 md:grid-cols-[1.3fr_1fr_1fr_1fr]';
+const link = 'underline decoration-leaf/40 underline-offset-4 transition-colors hover:decoration-leaf';
+---
+
+<section id="compare" class="bg-paper-shade py-20 md:py-28">
+  <div class="wrap">
+    <h2 class="max-w-3xl text-title font-semibold">Twigbird, VS&nbsp;Code and Zed</h2>
+    <p class="mt-5 max-w-[38rem] text-lead text-ink-soft">
+      VS Code and Zed are full code editors. Twigbird does less in a much smaller download: it shows you a project,
+      its diffs and its commits.
+    </p>
+
+    <table role="table" aria-label="Twigbird compared with VS Code and Zed" class="mt-10 block md:mt-14">
+      <thead role="rowgroup" class="block bg-paper-shade max-md:sticky max-md:top-16 max-md:z-10">
+        <tr role="row" class={grid}>
+          <td role="cell" class="hidden md:block"></td>
+          {
+            apps.map(({ name }, column) => (
+              <th
+                role="columnheader"
+                scope="col"
+                class:list={[
+                  'py-3 pr-3 text-left text-lg font-semibold md:px-5 md:py-4 md:text-xl',
+                  column === 0 && 'md:rounded-t-xl md:bg-paper',
+                ]}
+              >
+                {name}
+              </th>
+            ))
+          }
+        </tr>
+      </thead>
+      <tbody role="rowgroup" class="block">
+        {
+          rows.map(({ label, values, large }, index) => (
+            <tr role="row" class:list={[grid, 'border-t border-line']}>
+              <th
+                role="rowheader"
+                scope="row"
+                class:list={[
+                  'col-span-3 pt-3 text-left font-normal text-ink-soft md:col-span-1 md:py-3.5 md:pr-5 md:text-ink',
+                  large && 'md:self-center',
+                ]}
+              >
+                {label}
+              </th>
+              {values.map((value, column) => (
+                <td
+                  role="cell"
+                  class:list={[
+                    'pt-0.5 pr-3 pb-3 md:px-5 md:py-3.5',
+                    large && 'text-2xl font-semibold tracking-tight',
+                    column === 0 && 'font-semibold md:bg-paper',
+                    column === 0 && index === rows.length - 1 && 'md:rounded-b-xl',
+                  ]}
+                >
+                  {value}
+                </td>
+              ))}
+            </tr>
+          ))
+        }
+      </tbody>
+    </table>
+
+    <div class="mt-10 grid gap-x-12 gap-y-4 lg:grid-cols-2">
+      <p class="max-w-[34rem]">
+        If you need completion, a debugger or a terminal, use VS Code or Zed. You can keep Twigbird open next to
+        either one, on the same project.
+      </p>
+      <div class="max-w-[34rem] space-y-3 text-[0.95rem] text-ink-soft">
+        <p>
+          The time to open a window is the middle one of 10 tries, for an app that has been opened before. Memory
+          covers all of an app's processes, one minute after opening the same small project. Both were measured
+          on {measured.computer}, with new settings, in {measured.versions}. Only
+          Twigbird's memory was measured in the version after 0.1.0. On computers without an Apple chip, Twigbird
+          can need more.
+        </p>
+        <p>
+          Everything else was checked on {checked} against {versions}, using the <a
+            href="https://code.visualstudio.com/docs"
+            class={link}>VS Code docs</a
+          > and the <a href="https://zed.dev/docs" class={link}>Zed docs</a>. Twigbird is not connected with Microsoft or Zed Industries.
+        </p>
+      </div>
+    </div>
+  </div>
+</section>

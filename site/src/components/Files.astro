@@ -1,0 +1,46 @@
+---
+import AppWindow from './AppWindow.astro';
+import Keys from './Keys.astro';
+import files from '../assets/files.png';
+---
+
+<section id="files" class="py-20 md:py-32">
+  <div class="wrap grid items-start gap-x-14 gap-y-12 lg:grid-cols-[5fr_7fr]">
+    <div>
+      <h2 class="text-title font-semibold">A file tree that shows what Git sees</h2>
+      <p class="mt-5 text-lead text-ink-soft">
+        Changed files carry their status letter, and a dot marks the folders they are in. The tree follows the
+        disk, so a branch switch in your terminal shows up here too.
+      </p>
+      <dl class="mt-10 grid gap-6">
+        <div>
+          <dt class="text-xl font-semibold tracking-tight">Preview tabs</dt>
+          <dd class="mt-1 text-ink-soft">
+            One click opens a file in a preview tab with an italic title. Double-click it, or start editing, and
+            the tab stays.
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xl font-semibold tracking-tight">Quick edits</dt>
+          <dd class="mt-1 text-ink-soft">
+            Switch a file from reading to editing, then save it with <Keys combo={['mod', 'S']} />. Every tab
+            keeps its own unsaved edits.
+          </dd>
+        </div>
+        <div>
+          <dt class="text-xl font-semibold tracking-tight">Questions before a loss</dt>
+          <dd class="mt-1 text-ink-soft">
+            Twigbird asks before it closes unsaved work, and before it saves over a file that changed on disk
+            after you opened it.
+          </dd>
+        </div>
+      </dl>
+    </div>
+    <AppWindow
+      src={files}
+      part={0.62}
+      sizes="(min-width: 1360px) 714px, (min-width: 1024px) 53vw, (min-width: 768px) calc(100vw - 80px), 134vw"
+      alt="The file tree of a Rust project with changed files in yellow, next to an open source file"
+    />
+  </div>
+</section>

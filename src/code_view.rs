@@ -1,38 +1,26 @@
 //! Drawing of code: the read-only viewer, the editor and the diffs.
 
-use std::hash::{DefaultHasher, Hash, Hasher};
+use std::collections::HashMap;
+use std::ops::Range;
 
 use eframe::egui::{
-    pos2,
-    text::{CCursor, CCursorRange, LayoutJob},
-    text_edit::TextEditState,
-    vec2, Align, Color32, Id, Label, Layout, Margin, Painter, Pos2, Rect, ScrollArea, Sense,
-    TextEdit, Ui, UiBuilder, Vec2,
+    output::IMEOutput, pos2, vec2, Align, Color32, Id, Layout, Rect, ScrollArea, Sense, Ui,
+    UiBuilder, Vec2,
 };
 
-use crate::diff::{ComputedDiff, DiffLine, DiffSegment, DiffViewMode, LineKind};
-use crate::highlight::SyntaxHighlighter;
+use crate::code_area::{Area, AreaState, Look, Selection, GUTTER_GAP};
+use crate::diff::{shown, ComputedDiff, DiffViewMode, LineKind};
+use crate::editor;
+use crate::highlight::{Coloring, SyntaxHighlighter};
 use crate::tabs::FileTab;
+use crate::text::{Place, Text};
 use crate::theme;
 
-/// Space between the line numbers and the code.
-const GUTTER_GAP: f32 = 18.0;
 /// Rows kept visible above a line we jump to.
 pub const JUMP_CONTEXT: usize = 4;
 
 fn line_at_offset(y: f32) -> usize {
     (y / theme::CODE_ROW).round() as usize + 1
-}
-
-/// How many monospace cells a line needs, erring on the wide side.
-pub fn columns(line: &str) -> usize {
-    line.chars()
-        .map(|c| match c {
-            '\t' => 4,
-            c if c.is_ascii() => 1,
-            _ => 2,
-        })
-        .sum()
 }
 
 fn cell_width(ui: &Ui) -> f32 {
@@ -48,98 +36,51 @@ fn offset_for_line(line: usize) -> f32 {
     line.saturating_sub(1 + JUMP_CONTEXT) as f32 * theme::CODE_ROW
 }
 
-/// Paints with the same line format as the code, so both share a baseline.
-fn paint_gutter(painter: &Painter, right_top: Pos2, text: &str, color: Color32) {
-    let job = LayoutJob::single_section(text.to_owned(), theme::code_format(color));
-    let galley = painter.layout_job(job);
-    painter.galley(right_top - vec2(galley.size().x, 0.0), galley, color);
-}
-
-struct Row<'a> {
-    gutter: &'a str,
-    gutter_width: f32,
-    gutter_color: Color32,
-    /// `+` or `-` in diffs.
-    marker: Option<(&'static str, Color32)>,
-    fill: Color32,
-    job: Option<&'a LayoutJob>,
-}
-
-/// One line of code. The line number stays put while the code scrolls sideways
-/// under it, and nothing is ever painted outside the pane the row belongs to.
-fn code_row(ui: &mut Ui, content_width: f32, row: Row<'_>) {
-    let width = content_width.max(ui.available_width());
-    let (rect, _) = ui.allocate_exact_size(vec2(width, theme::CODE_ROW), Sense::hover());
-    let pane = ui.clip_rect();
-    let visible = Rect::from_x_y_ranges(pane.x_range(), rect.y_range());
-
-    if row.fill != Color32::TRANSPARENT {
-        ui.painter().rect_filled(visible, 0.0, row.fill);
-    }
-
-    if let Some(job) = row.job {
-        let code_rect =
-            Rect::from_min_max(pos2(rect.left() + row.gutter_width, rect.top()), rect.max);
-        let mut code = ui.new_child(
-            UiBuilder::new()
-                .max_rect(code_rect)
-                .layout(Layout::left_to_right(Align::Center)),
-        );
-        code.set_clip_rect(
-            pane.intersect(Rect::everything_right_of(pane.left() + row.gutter_width)),
-        );
-        code.add(Label::new(job.clone()).extend());
-    }
-
-    let number_end = pos2(
-        visible.left() + row.gutter_width - GUTTER_GAP,
-        visible.top(),
-    );
-    paint_gutter(ui.painter(), number_end, row.gutter, row.gutter_color);
-    if let Some((marker, color)) = row.marker {
-        let marker_end = number_end + vec2((GUTTER_GAP + cell_width(ui)) / 2.0, 0.0);
-        paint_gutter(ui.painter(), marker_end, marker, color);
+/// A scroll area that shows `line` if one is given.
+fn scroll_area(id: impl std::hash::Hash, line: Option<usize>) -> ScrollArea {
+    let area = ScrollArea::both().id_salt(id).auto_shrink([false, false]);
+    match line {
+        Some(line) => area.vertical_scroll_offset(offset_for_line(line)),
+        None => area,
     }
 }
 
-pub fn show_reader(ui: &mut Ui, tab_id: u64, file: &mut FileTab) {
-    let total = file.read_jobs.len().max(1);
-    let gutter = gutter_width(ui, total);
-    let width = gutter + file.max_columns as f32 * cell_width(ui) + 40.0;
+pub fn show_reader(ui: &mut Ui, tab_id: u64, file: &mut FileTab, highlighter: &SyntaxHighlighter) {
+    let rows = file.text().written_lines().max(1);
+    let gutter = gutter_width(ui, rows);
+    let width = file.text().columns() as f32 * cell_width(ui);
+    let marked = file.highlight_line;
+    let name = file.rel_path.clone();
+    let mut state = std::mem::take(&mut file.area);
+    let scroll_to = file.scroll_to_line.take();
+    let (text, coloring) = file.text_and_coloring();
+    let line = |i: usize| text.line(i);
 
-    let mut area = ScrollArea::both()
-        .id_salt(("reader", tab_id))
-        .auto_shrink([false, false]);
-    if let Some(line) = file.scroll_to_line.take() {
-        area = area.vertical_scroll_offset(offset_for_line(line));
-    }
-
-    ui.spacing_mut().item_spacing = Vec2::ZERO;
-    let output = area.show_rows(ui, theme::CODE_ROW, total, |ui, range| {
-        for idx in range {
-            let marked = file.highlight_line == Some(idx + 1);
-            code_row(
-                ui,
-                width,
-                Row {
-                    gutter: &(idx + 1).to_string(),
-                    gutter_width: gutter,
-                    gutter_color: if marked {
-                        theme::TEXT
-                    } else {
-                        theme::LINE_NUMBER
-                    },
-                    marker: None,
-                    fill: if marked {
-                        theme::LINE_MARK
-                    } else {
-                        Color32::TRANSPARENT
-                    },
-                    job: file.read_jobs.get(idx),
-                },
-            );
+    let output = scroll_area(("reader", tab_id), scroll_to).show(ui, |ui| {
+        let area = Area::new(ui, ui.id().with("code"), rows, gutter, width);
+        area.point(ui, &mut state, line);
+        area.read_keys(ui, &mut state, line);
+        if !coloring.prepare(highlighter, &name, area.lines(), line) {
+            ui.ctx().request_repaint();
         }
+        area.paint(ui, &state, line, |i| {
+            let marked = marked == Some(i + 1);
+            Look {
+                number: (i + 1).to_string(),
+                number_color: if marked { theme::TEXT } else { theme::LINE_NUMBER },
+                fill: if marked { theme::LINE_MARK } else { Color32::TRANSPARENT },
+                colors: coloring.of(i),
+                ..Default::default()
+            }
+        });
+        if std::mem::take(&mut state.reveal) && area.response.dragged() {
+            if let Some(selection) = state.selection {
+                area.reveal(ui, area.cursor_rect(ui, selection.head, line));
+            }
+        }
+        area.describe(ui, &state, false, line);
     });
+    file.area = state;
     file.top_line = line_at_offset(output.state.offset.y);
 }
 
@@ -150,238 +91,167 @@ pub fn show_editor(
     file: &mut FileTab,
     highlighter: &SyntaxHighlighter,
 ) -> bool {
-    let line_count = file.content.split('\n').count();
-    let gutter = gutter_width(ui, line_count);
-    let editor_id = Id::new(("editor", tab_id));
-
-    let mut area = ScrollArea::both()
-        .id_salt(("editor_scroll", tab_id))
-        .auto_shrink([false, false]);
-    if let Some(line) = file.scroll_to_line.take() {
-        area = area.vertical_scroll_offset(offset_for_line(line));
-    }
-
+    let id = Id::new(("editor", tab_id));
     if std::mem::take(&mut file.focus_editor) {
-        // Start at the first visible line instead of the end of the file.
-        let start: usize = file
-            .content
-            .split_inclusive('\n')
-            .take(file.top_line - 1)
-            .map(|l| l.chars().count())
-            .sum();
-        let mut state = TextEditState::load(ui.ctx(), editor_id).unwrap_or_default();
-        state
-            .cursor
-            .set_char_range(Some(CCursorRange::one(CCursor::new(start))));
-        state.store(ui.ctx(), editor_id);
-        ui.memory_mut(|m| m.request_focus(editor_id));
+        ui.memory_mut(|m| m.request_focus(id));
     }
 
+    // First the keys, so that everything below is about the new text.
+    let focused = ui.memory(|m| m.has_focus(id));
     let mut changed = false;
-    let scrolled = area.show(ui, |ui| {
-        let FileTab {
-            content,
-            rel_path,
-            edit_job,
-            cursor,
-            ..
-        } = file;
-
-        // Highlighting the whole buffer is slow, so only redo it when the text changed.
-        let mut layouter = |ui: &Ui, text: &str, _wrap: f32| {
-            let mut hasher = DefaultHasher::new();
-            text.hash(&mut hasher);
-            let key = hasher.finish();
-            if edit_job.as_ref().map(|(k, _)| *k) != Some(key) {
-                *edit_job = Some((key, highlighter.highlight_text_for_editor(rel_path, text)));
-            }
-            let job = edit_job
-                .as_ref()
-                .map(|(_, j)| j.clone())
-                .unwrap_or_default();
-            ui.fonts(|f| f.layout_job(job))
-        };
-
-        let output = TextEdit::multiline(content)
-            .id(editor_id)
-            .code_editor()
-            .frame(false)
-            .margin(Margin {
-                left: gutter,
-                right: 40.0,
-                top: 0.0,
-                bottom: 0.0,
-            })
-            .desired_width(ui.available_width())
-            .min_size(ui.available_size())
-            .layouter(&mut layouter)
-            .show(ui);
-        changed = output.response.changed();
-
-        *cursor = output.cursor_range.map(|r| {
-            let pos = r.primary.pcursor;
-            (pos.paragraph + 1, pos.offset + 1)
-        });
-
-        // Line numbers, painted over the text that scrolls underneath them.
-        let pane = ui.clip_rect();
-        let strip = Rect::from_min_max(pane.min, pos2(pane.left() + gutter - 6.0, pane.bottom()));
-        let painter = ui.painter();
-        painter.rect_filled(strip, 0.0, theme::BG_EDITOR);
-        let mut line = 1;
-        let mut starts_line = true;
-        for row in &output.galley.rows {
-            let y = output.galley_pos.y + row.rect.top();
-            if starts_line
-                && y > pane.top() - theme::CODE_ROW
-                && y < pane.bottom() + theme::CODE_ROW
-            {
-                let current = cursor.map(|(l, _)| l) == Some(line);
-                paint_gutter(
-                    painter,
-                    pos2(pane.left() + gutter - GUTTER_GAP, y),
-                    &line.to_string(),
-                    if current {
-                        theme::TEXT
-                    } else {
-                        theme::LINE_NUMBER
-                    },
-                );
-            }
-            starts_line = row.ends_with_newline;
-            if starts_line {
-                line += 1;
-            }
+    if focused {
+        ui.memory_mut(|m| m.set_focus_lock_filter(id, editor::KEYS));
+        if file.area.selection.is_none() {
+            // Start at the first visible line instead of the end of the file.
+            let line = (file.top_line - 1).min(file.text().line_count() - 1);
+            file.area.selection = Some(Selection::at(Place { line, byte: 0 }));
         }
+        changed = editor::read_keys(ui, id, file);
+    } else {
+        file.history.stop_composing();
+    }
+
+    let rows = file.text().line_count();
+    let gutter = gutter_width(ui, rows);
+    let width = file.text().columns() as f32 * cell_width(ui);
+    let name = file.rel_path.clone();
+    let mut state = std::mem::take(&mut file.area);
+    let scroll_to = file.scroll_to_line.take();
+    let (text, coloring) = file.text_and_coloring();
+    let line = |i: usize| text.line(i);
+
+    let output = scroll_area(("editor_scroll", tab_id), scroll_to).show(ui, |ui| {
+        let area = Area::new(ui, id, rows, gutter, width).with_cursor();
+        area.point(ui, &mut state, line);
+        if !coloring.prepare(highlighter, &name, area.lines(), line) {
+            ui.ctx().request_repaint();
+        }
+        let current = state.selection.map(|s| s.head.line);
+        let selection = state.selection;
+        if !focused {
+            // Like other text fields, which only show it while they are in use.
+            state.selection = None;
+        }
+        area.paint(ui, &state, line, |i| Look {
+            number: (i + 1).to_string(),
+            number_color: match current == Some(i) {
+                true => theme::TEXT,
+                false => theme::LINE_NUMBER,
+            },
+            colors: coloring.of(i),
+            ..Default::default()
+        });
+        state.selection = selection;
+        if area.response.hovered() {
+            ui.output_mut(|o| o.mutable_text_under_cursor = true);
+        }
+        if let Some(selection) = selection.filter(|_| focused) {
+            let cursor = area.cursor_rect(ui, selection.head, line);
+            if std::mem::take(&mut state.reveal) {
+                area.reveal(ui, cursor);
+            }
+            area.paint_cursor(ui, &state, cursor);
+            let rect = area.response.rect;
+            ui.output_mut(|o| o.ime = Some(IMEOutput { rect, cursor_rect: cursor }));
+        }
+        area.describe(ui, &state, true, line);
     });
-    file.top_line = line_at_offset(scrolled.state.offset.y);
+    file.area = state;
+    file.top_line = line_at_offset(output.state.offset.y);
     changed
 }
 
-/// Everything needed to paint a diff, prepared off the UI thread.
-pub struct DiffRender {
-    left: Vec<LayoutJob>,
-    right: Vec<LayoutJob>,
-    inline: Vec<LayoutJob>,
-    max_columns: usize,
-    max_line: usize,
-    first_split_change: usize,
-    first_inline_change: usize,
-}
-
-pub struct DiffScroll {
+/// How a diff is shown right now.
+pub struct DiffView {
     offset: Vec2,
     /// Scroll to the first change the next time the diff is shown.
     pub jump_to_change: bool,
+    old_colors: Coloring,
+    new_colors: Coloring,
+    /// The changed words of a pair of lines, for pairs that were on screen lately.
+    words: HashMap<(usize, usize), [Vec<Range<usize>>; 2]>,
+    /// Selected text in the old and the new version, or in the inline view.
+    areas: [AreaState; 3],
 }
 
-impl Default for DiffScroll {
+impl Default for DiffView {
     fn default() -> Self {
         Self {
             offset: Vec2::ZERO,
             jump_to_change: true,
+            old_colors: Coloring::default(),
+            new_colors: Coloring::default(),
+            words: HashMap::new(),
+            areas: Default::default(),
         }
     }
 }
 
-impl DiffRender {
-    pub fn new(diff: &ComputedDiff, highlighter: &SyntaxHighlighter) -> Self {
-        let side = |pick: fn(&crate::diff::SideBySideRow) -> Option<&DiffLine>| {
-            let raw: Vec<String> = diff
-                .side_by_side
-                .iter()
-                .map(|r| pick(r).map(|l| l.raw.clone()).unwrap_or_default())
-                .collect();
-            let jobs = highlighter.highlight_lines_to_jobs(&diff.title, &raw);
-            diff.side_by_side
-                .iter()
-                .zip(jobs)
-                .map(|(r, job)| match pick(r) {
-                    Some(l) => emphasize(job, &l.segments, l.kind),
-                    None => job,
-                })
-                .collect::<Vec<_>>()
+impl DiffView {
+    /// Has to be called when the diff is another one than before.
+    pub fn forget_colors(&mut self) {
+        *self = Self {
+            offset: self.offset,
+            jump_to_change: self.jump_to_change,
+            ..Self::default()
         };
-        let left = side(|r| r.left.as_ref());
-        let right = side(|r| r.right.as_ref());
+    }
 
-        let raw: Vec<String> = diff.inline.iter().map(|r| r.raw.clone()).collect();
-        let inline = diff
-            .inline
-            .iter()
-            .zip(highlighter.highlight_lines_to_jobs(&diff.title, &raw))
-            .map(|(r, job)| emphasize(job, &r.segments, r.kind))
-            .collect();
+    fn prepare(
+        &mut self,
+        ui: &Ui,
+        diff: &ComputedDiff,
+        highlighter: &SyntaxHighlighter,
+        old: impl Iterator<Item = usize>,
+        new: impl Iterator<Item = usize>,
+        pairs: impl Iterator<Item = (usize, usize)>,
+    ) {
+        for (text, coloring, lines) in [
+            (&diff.old, &mut self.old_colors, range_of(old)),
+            (&diff.new, &mut self.new_colors, range_of(new)),
+        ] {
+            if !coloring.prepare(highlighter, &diff.title, lines, |i| shown(text.line(i))) {
+                ui.ctx().request_repaint();
+            }
+        }
+        if self.words.len() > 1000 {
+            self.words.clear();
+        }
+        for (old, new) in pairs {
+            let words = self.words.entry((old, new));
+            words.or_insert_with(|| diff.changed_words(old, new));
+        }
+    }
 
-        let is_context = |l: &Option<DiffLine>| matches!(l, Some(l) if l.kind == LineKind::Context);
-        Self {
-            left,
-            right,
-            inline,
-            max_columns: raw.iter().map(|l| columns(l)).max().unwrap_or(0),
-            max_line: diff
-                .inline
-                .iter()
-                .filter_map(|r| r.old_line.max(r.new_line))
-                .max()
-                .unwrap_or(1),
-            first_split_change: diff
-                .side_by_side
-                .iter()
-                .position(|r| !(is_context(&r.left) && is_context(&r.right)))
-                .unwrap_or(0),
-            first_inline_change: diff
-                .inline
-                .iter()
-                .position(|r| r.kind != LineKind::Context)
-                .unwrap_or(0),
+    fn look(&self, side: Side, line: Option<usize>, pair: Option<(usize, usize)>) -> Look<'_> {
+        let changed = pair.and_then(|pair| self.words.get(&pair));
+        let words = changed.map(|words| words[side as usize].clone());
+        let (coloring, word_fill) = match side {
+            Side::Old => (&self.old_colors, theme::DIFF_REM_WORD),
+            Side::New => (&self.new_colors, theme::DIFF_ADD_WORD),
+        };
+        Look {
+            number: line.map(|l| (l + 1).to_string()).unwrap_or_default(),
+            number_color: theme::LINE_NUMBER,
+            colors: line.map_or(&[], |line| coloring.of(line)),
+            words: words.unwrap_or_default(),
+            word_fill,
+            ..Default::default()
         }
     }
 }
 
-/// Marks the changed words of a line while keeping its syntax colors.
-fn emphasize(job: LayoutJob, segments: &[DiffSegment], kind: LineKind) -> LayoutJob {
-    let background = match kind {
-        LineKind::Added => theme::DIFF_ADD_WORD,
-        LineKind::Removed => theme::DIFF_REM_WORD,
-        LineKind::Context => return job,
-    };
-    if !segments.iter().any(|s| s.emphasized) {
-        return job;
-    }
+#[derive(Clone, Copy)]
+enum Side {
+    Old,
+    New,
+}
 
-    let mut marked = Vec::new();
-    let mut at = 0;
-    for seg in segments {
-        let end = at + seg.text.len();
-        if seg.emphasized {
-            marked.push(at..end);
-        }
-        at = end;
-    }
-
-    let mut out = LayoutJob::default();
-    for section in &job.sections {
-        let range = section.byte_range.clone();
-        let mut cuts = vec![range.start, range.end];
-        for m in &marked {
-            cuts.extend([m.start, m.end].into_iter().filter(|c| range.contains(c)));
-        }
-        cuts.sort_unstable();
-        cuts.dedup();
-        for pair in cuts.windows(2) {
-            let Some(text) = job.text.get(pair[0]..pair[1]) else {
-                // Not on a character boundary; keep the plain highlighting.
-                return job;
-            };
-            let mut format = section.format.clone();
-            if marked.iter().any(|m| m.contains(&pair[0])) {
-                format.background = background;
-            }
-            out.append(text, 0.0, format);
-        }
-    }
-    out
+/// From the first to the last of some lines that are in order.
+fn range_of(mut lines: impl Iterator<Item = usize>) -> Range<usize> {
+    let first = lines.next();
+    let last = lines.last().or(first);
+    first.zip(last).map_or(0..0, |(first, last)| first..last + 1)
 }
 
 fn diff_colors(kind: Option<LineKind>) -> (Color32, Option<(&'static str, Color32)>) {
@@ -405,76 +275,101 @@ fn split_panes(rect: Rect) -> [Rect; 2] {
 pub fn show_diff(
     ui: &mut Ui,
     diff: &ComputedDiff,
-    render: &DiffRender,
+    highlighter: &SyntaxHighlighter,
     mode: DiffViewMode,
-    scroll: &mut DiffScroll,
+    view: &mut DiffView,
 ) {
-    ui.spacing_mut().item_spacing = Vec2::ZERO;
-    if std::mem::take(&mut scroll.jump_to_change) {
+    if std::mem::take(&mut view.jump_to_change) {
+        let (split, inline) = diff.first_change();
         let first = match mode {
-            DiffViewMode::SideBySide => render.first_split_change,
-            DiffViewMode::Inline => render.first_inline_change,
+            DiffViewMode::SideBySide => split,
+            DiffViewMode::Inline => inline,
         };
-        scroll.offset = vec2(0.0, offset_for_line(first + 1));
+        view.offset = vec2(0.0, offset_for_line(first + 1));
     }
 
     match mode {
-        DiffViewMode::SideBySide => show_split(ui, diff, render, scroll),
-        DiffViewMode::Inline => show_inline(ui, diff, render, scroll),
+        DiffViewMode::SideBySide => show_split(ui, diff, highlighter, view),
+        DiffViewMode::Inline => show_inline(ui, diff, highlighter, view),
     }
+}
+
+fn code_width(ui: &Ui, diff: &ComputedDiff) -> f32 {
+    diff.old.columns().max(diff.new.columns()) as f32 * cell_width(ui)
+}
+
+fn line_or_nothing(text: &Text, line: Option<usize>) -> &str {
+    line.map_or("", |line| shown(text.line(line)))
 }
 
 /// Each side is its own clipped scroll area. They share one scroll position, so
 /// a long line can never push the other side out of place.
-fn show_split(ui: &mut Ui, diff: &ComputedDiff, render: &DiffRender, scroll: &mut DiffScroll) {
+fn show_split(
+    ui: &mut Ui,
+    diff: &ComputedDiff,
+    highlighter: &SyntaxHighlighter,
+    view: &mut DiffView,
+) {
     let rect = ui.available_rect_before_wrap();
-    let gutter = gutter_width(ui, render.max_line);
-    let width = gutter + render.max_columns as f32 * cell_width(ui) + 40.0;
-    let shared = scroll.offset;
+    let max_line = diff.old.written_lines().max(diff.new.written_lines());
+    let gutter = gutter_width(ui, max_line);
+    let width = code_width(ui, diff);
+    let shared = view.offset;
 
-    for (side, pane) in split_panes(rect).into_iter().enumerate() {
+    for (side, pane) in [Side::Old, Side::New].into_iter().zip(split_panes(rect)) {
         let mut pane_ui = ui.new_child(
             UiBuilder::new()
-                .id_salt(("diff_side", side))
+                .id_salt(("diff_side", side as usize))
                 .max_rect(pane)
                 .layout(Layout::top_down(Align::LEFT)),
         );
         pane_ui.set_clip_rect(pane.intersect(ui.clip_rect()));
 
-        let output = ScrollArea::both()
-            .id_salt("diff_pane")
-            .auto_shrink([false, false])
-            .scroll_offset(shared)
-            .show_rows(
-                &mut pane_ui,
-                theme::CODE_ROW,
-                diff.side_by_side.len(),
-                |ui, range| {
-                    for idx in range {
-                        let row = &diff.side_by_side[idx];
-                        let (line, jobs) = if side == 0 {
-                            (row.left.as_ref(), &render.left)
-                        } else {
-                            (row.right.as_ref(), &render.right)
-                        };
-                        let (fill, marker) = diff_colors(line.map(|l| l.kind));
-                        code_row(
-                            ui,
-                            width,
-                            Row {
-                                gutter: &line.map(|l| l.line_num.to_string()).unwrap_or_default(),
-                                gutter_width: gutter,
-                                gutter_color: theme::LINE_NUMBER,
-                                marker,
-                                fill,
-                                job: line.and(jobs.get(idx)),
-                            },
-                        );
-                    }
-                },
+        let line = |row: usize| match side {
+            Side::Old => line_or_nothing(&diff.old, diff.split_row(row).left),
+            Side::New => line_or_nothing(&diff.new, diff.split_row(row).right),
+        };
+        let mut state = std::mem::take(&mut view.areas[side as usize]);
+        let area = scroll_area("diff_pane", None).scroll_offset(shared);
+        let output = area.show(&mut pane_ui, |ui| {
+            let area = Area::new(ui, ui.id().with("code"), diff.split_rows(), gutter, width);
+            area.point(ui, &mut state, line);
+            area.read_keys(ui, &mut state, line);
+            let rows = || area.lines().map(|row| diff.split_row(row));
+            let pairs = rows().filter(|row| row.changed);
+            view.prepare(
+                ui,
+                diff,
+                highlighter,
+                rows().filter_map(|row| row.left),
+                rows().filter_map(|row| row.right),
+                pairs.filter_map(|row| row.left.zip(row.right)),
             );
+            area.paint(ui, &state, line, |i| {
+                let row = diff.split_row(i);
+                let (line, kind) = match side {
+                    Side::Old => (row.left, LineKind::Removed),
+                    Side::New => (row.right, LineKind::Added),
+                };
+                let kind = if row.changed { kind } else { LineKind::Context };
+                let (fill, marker) = diff_colors(line.map(|_| kind));
+                let pair = row.left.zip(row.right).filter(|_| row.changed);
+                Look {
+                    fill,
+                    marker,
+                    ..view.look(side, line, pair)
+                }
+            });
+            if std::mem::take(&mut state.reveal) && area.response.dragged() {
+                if let Some(selection) = state.selection {
+                    area.reveal(ui, area.cursor_rect(ui, selection.head, line));
+                }
+            }
+            area.describe(ui, &state, false, line);
+        });
+        view.areas[side as usize] = state;
         if output.state.offset != shared {
-            scroll.offset = output.state.offset;
+            view.offset = output.state.offset;
             ui.ctx().request_repaint();
         }
     }
@@ -485,54 +380,85 @@ fn show_split(ui: &mut Ui, diff: &ComputedDiff, render: &DiffRender, scroll: &mu
     ui.allocate_rect(rect, Sense::hover());
 }
 
-fn show_inline(ui: &mut Ui, diff: &ComputedDiff, render: &DiffRender, scroll: &mut DiffScroll) {
-    let digits = render.max_line.to_string().len().max(3);
+fn show_inline(
+    ui: &mut Ui,
+    diff: &ComputedDiff,
+    highlighter: &SyntaxHighlighter,
+    view: &mut DiffView,
+) {
+    let max_line = diff.old.written_lines().max(diff.new.written_lines());
+    let digits = max_line.to_string().len().max(3);
     let gutter = (digits * 2 + 1) as f32 * cell_width(ui) + 16.0 + GUTTER_GAP;
-    let width = gutter + render.max_columns as f32 * cell_width(ui) + 40.0;
-    let number = |n: Option<usize>| n.map(|n| n.to_string()).unwrap_or_default();
+    let width = code_width(ui, diff);
+    let number = |n: Option<usize>| n.map(|n| (n + 1).to_string()).unwrap_or_default();
+    let line = |row: usize| {
+        let row = diff.inline_row(row);
+        match row.new_line {
+            Some(_) => line_or_nothing(&diff.new, row.new_line),
+            None => line_or_nothing(&diff.old, row.old_line),
+        }
+    };
 
-    let output = ScrollArea::both()
-        .id_salt("diff_inline")
-        .auto_shrink([false, false])
-        .scroll_offset(scroll.offset)
-        .show_rows(ui, theme::CODE_ROW, diff.inline.len(), |ui, range| {
-            for idx in range {
-                let row = &diff.inline[idx];
-                let (fill, marker) = diff_colors(Some(row.kind));
-                code_row(
-                    ui,
-                    width,
-                    Row {
-                        gutter: &format!(
-                            "{:>digits$} {:>digits$}",
-                            number(row.old_line),
-                            number(row.new_line)
-                        ),
-                        gutter_width: gutter,
-                        gutter_color: theme::LINE_NUMBER,
-                        marker,
-                        fill,
-                        job: render.inline.get(idx),
-                    },
-                );
+    let mut state = std::mem::take(&mut view.areas[2]);
+    let area = scroll_area("diff_inline", None).scroll_offset(view.offset);
+    let output = area.show(ui, |ui| {
+        let area = Area::new(ui, ui.id().with("code"), diff.inline_rows(), gutter, width);
+        area.point(ui, &mut state, line);
+        area.read_keys(ui, &mut state, line);
+        let rows = || area.lines().map(|row| diff.inline_row(row));
+        view.prepare(
+            ui,
+            diff,
+            highlighter,
+            rows().filter(|r| r.new_line.is_none()).filter_map(|r| r.old_line),
+            rows().filter_map(|r| r.new_line),
+            rows().filter_map(|r| diff.pair(r)),
+        );
+        area.paint(ui, &state, line, |i| {
+            let row = diff.inline_row(i);
+            let (fill, marker) = diff_colors(Some(row.kind));
+            let (side, line) = match row.new_line {
+                Some(_) => (Side::New, row.new_line),
+                None => (Side::Old, row.old_line),
+            };
+            Look {
+                number: format!(
+                    "{:>digits$} {:>digits$}",
+                    number(row.old_line),
+                    number(row.new_line)
+                ),
+                fill,
+                marker,
+                ..view.look(side, line, diff.pair(row))
             }
         });
-    scroll.offset = output.state.offset;
+        if std::mem::take(&mut state.reveal) && area.response.dragged() {
+            if let Some(selection) = state.selection {
+                area.reveal(ui, area.cursor_rect(ui, selection.head, line));
+            }
+        }
+        area.describe(ui, &state, false, line);
+    });
+    view.areas[2] = state;
+    view.offset = output.state.offset;
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::diff::compute_diff;
-    use eframe::egui::{self, epaint::ClippedShape, Shape};
+    use eframe::egui::{self, epaint::ClippedShape, Pos2, Shape};
 
     const SCREEN: Vec2 = Vec2::new(800.0, 400.0);
 
     fn paint_split(old: &str, new: &str) -> Vec<ClippedShape> {
+        paint_split_as("a.txt", old, new)
+    }
+
+    fn paint_split_as(name: &str, old: &str, new: &str) -> Vec<ClippedShape> {
         let highlighter = SyntaxHighlighter::default();
-        let diff = compute_diff("a.txt", "", old, new);
-        let render = DiffRender::new(&diff, &highlighter);
-        let mut scroll = DiffScroll::default();
+        let diff = compute_diff(name, "", old, new);
+        let mut view = DiffView::default();
         let ctx = egui::Context::default();
         theme::apply(&ctx);
         let mut shapes = Vec::new();
@@ -547,7 +473,7 @@ mod tests {
                     egui::CentralPanel::default()
                         .frame(egui::Frame::none())
                         .show(ctx, |ui| {
-                            show_diff(ui, &diff, &render, DiffViewMode::SideBySide, &mut scroll);
+                            show_diff(ui, &diff, &highlighter, DiffViewMode::SideBySide, &mut view);
                         });
                 })
                 .shapes;
@@ -593,10 +519,15 @@ mod tests {
 
     #[test]
     fn emphasis_keeps_text_and_marks_only_the_changed_word() {
-        let highlighter = SyntaxHighlighter::default();
-        let diff = compute_diff("a.rs", "", "let size = 10;\n", "let size = 25;\n");
-        let render = DiffRender::new(&diff, &highlighter);
-        let job = &render.right[0];
+        let shapes = paint_split_as("a.rs", "let size = 10;\n", "let size = 25;\n");
+        let new = texts(&shapes, "let size = 25;");
+        let [(_, shape)] = new[..] else {
+            panic!("the new line shows once");
+        };
+        let Shape::Text(text) = &shape.shape else {
+            unreachable!();
+        };
+        let job = &text.galley.job;
         assert_eq!(job.text, "let size = 25;");
         let marked: String = job
             .sections

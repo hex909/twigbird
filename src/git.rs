@@ -1,13 +1,17 @@
 use std::collections::HashMap;
-use std::fs;
+use std::fs::{self, File};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{ChildStdout, Command, Stdio};
 
 use anyhow::{anyhow, bail, Context, Result};
 
 use crate::diff::{compute_diff, ComputedDiff};
 
 const MAX_DIFF_BYTES: usize = 2 * 1024 * 1024;
+/// The longest list of changed files to keep. Longer ones happen when a folder with packages
+/// is not ignored.
+pub const MAX_CHANGES: usize = 10_000;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GitFileStatus {
@@ -51,6 +55,9 @@ pub struct GitStatus {
     pub behind: usize,
     pub staged: Vec<ChangedFile>,
     pub unstaged: Vec<ChangedFile>,
+    /// How many files are missing from the two lists, because they got too long.
+    pub more_staged: usize,
+    pub more_unstaged: usize,
     pub file_map: HashMap<String, GitFileStatus>,
 }
 
@@ -132,8 +139,9 @@ impl GitRepo {
         }
     }
 
-    fn run_git(&self, args: &[&str]) -> Result<Vec<u8>> {
-        let out = git_command()
+    fn command(&self, args: &[&str]) -> Command {
+        let mut command = git_command();
+        command
             .arg("-C")
             .arg(&self.root)
             // Keep `git status` from touching the index: the file watcher would
@@ -141,7 +149,13 @@ impl GitRepo {
             .arg("--no-optional-locks")
             .arg("-c")
             .arg("color.ui=false")
-            .args(args)
+            .args(args);
+        command
+    }
+
+    fn run_git(&self, args: &[&str]) -> Result<Vec<u8>> {
+        let out = self
+            .command(args)
             .output()
             .with_context(|| format!("failed to execute git {:?}", args))?;
 
@@ -152,6 +166,22 @@ impl GitRepo {
             bail!("git {:?} failed: {}", args, msg);
         }
         Ok(out.stdout)
+    }
+
+    /// Hands the output to `read` while git is still writing it, for output that can get long.
+    fn read_git<T>(&self, args: &[&str], read: fn(BufReader<ChildStdout>) -> T) -> Result<T> {
+        let mut child = self
+            .command(args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn()
+            .with_context(|| format!("failed to execute git {args:?}"))?;
+        let output = child.stdout.take().context("git has no output")?;
+        let result = read(BufReader::new(output));
+        if !child.wait()?.success() {
+            bail!("git {args:?} failed");
+        }
+        Ok(result)
     }
 
     fn run_git_lossy(&self, args: &[&str]) -> Result<String> {
@@ -180,8 +210,10 @@ impl GitRepo {
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty());
 
-        let raw = self.run_git(&["status", "--porcelain=v1", "-z", "-b", "-uall"])?;
-        let mut status = parse_porcelain_z(&raw);
+        let mut status = self.read_git(
+            &["status", "--porcelain=v1", "-z", "-b", "-uall"],
+            parse_porcelain_z,
+        )?;
         status.is_repo = true;
         status.head_hash = head_hash;
         Ok(status)
@@ -235,8 +267,9 @@ impl GitRepo {
         Ok(commits)
     }
 
+    /// The files a commit changed, up to [`MAX_CHANGES`] of them.
     pub fn commit_files(&self, hash: &str) -> Result<Vec<CommitFileChange>> {
-        let raw = self.run_git(&[
+        let args = [
             "diff-tree",
             "--no-commit-id",
             "--name-status",
@@ -245,17 +278,19 @@ impl GitRepo {
             "--root",
             "-M",
             hash,
-        ])?;
-
-        let tokens: Vec<String> = raw
-            .split(|&b| b == 0)
-            .filter(|s| !s.is_empty())
-            .map(|s| String::from_utf8_lossy(s).to_string())
-            .collect();
+        ];
+        let tokens: Vec<String> = self.read_git(&args, |output| {
+            let mut entries = output.split(0).map_while(Result::ok);
+            let first = entries.by_ref().take(3 * MAX_CHANGES).map(into_string);
+            let first = first.filter(|s| !s.is_empty()).collect();
+            // Git fails if nobody reads the rest.
+            entries.for_each(drop);
+            first
+        })?;
 
         let mut changes = Vec::new();
         let mut i = 0;
-        while i < tokens.len() {
+        while i < tokens.len() && changes.len() < MAX_CHANGES {
             let code = &tokens[i];
             let first = code.chars().next().unwrap_or('M');
             match first {
@@ -491,72 +526,53 @@ impl GitRepo {
         }
     }
 
-    fn read_git_object(&self, rev_spec: &str) -> Option<String> {
-        let bytes = self.run_git(&["show", rev_spec]).ok()?;
-        if bytes.len() > MAX_DIFF_BYTES || bytes.contains(&0) {
-            return None;
+    /// The text of a file in git, empty if git doesn't have it. `None` stands for binary files
+    /// and for those that are too large to compare.
+    fn read_version(&self, rev_spec: &str) -> Option<String> {
+        let child = self
+            .command(&["show", rev_spec])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::null())
+            .spawn();
+        let Ok(mut child) = child else {
+            return Some(String::new());
+        };
+        let text = child.stdout.take().map_or(Some(Vec::new()), read_text);
+        if text.is_none() {
+            // Nobody reads the rest.
+            let _ = child.kill();
         }
-        Some(String::from_utf8_lossy(&bytes).to_string())
+        let found = child.wait().is_ok_and(|status| status.success());
+        match text {
+            Some(text) if found => Some(into_string(text)),
+            Some(_) => Some(String::new()),
+            None => None,
+        }
     }
 
-    fn read_git_object_checked(&self, rev_spec: &str) -> (Option<String>, bool) {
-        match self.run_git(&["show", rev_spec]) {
-            Ok(bytes) => {
-                if bytes.len() > MAX_DIFF_BYTES || bytes.contains(&0) {
-                    (None, true)
-                } else {
-                    (Some(String::from_utf8_lossy(&bytes).to_string()), false)
-                }
-            }
-            Err(_) => (Some(String::new()), false),
-        }
+    fn read_worktree(&self, path: &str) -> Option<String> {
+        let file = File::open(self.root.join(path));
+        file.map_or(Some(Vec::new()), read_text).map(into_string)
     }
 
     pub fn diff_unstaged(&self, path: &str, old_path: Option<&str>) -> ComputedDiff {
-        let index_spec = format!(":{}", old_path.unwrap_or(path));
-        let (old_opt, old_bin) = self.read_git_object_checked(&index_spec);
-
-        let worktree_path = self.root.join(path);
-        let (new_opt, new_bin) = match fs::read(&worktree_path) {
-            Ok(bytes) => {
-                if bytes.len() > MAX_DIFF_BYTES || bytes.contains(&0) {
-                    (None, true)
-                } else {
-                    (Some(String::from_utf8_lossy(&bytes).to_string()), false)
-                }
+        let old = self.read_version(&format!(":{}", old_path.unwrap_or(path)));
+        let new = self.read_worktree(path);
+        match (old, new) {
+            (Some(old), Some(new)) => {
+                compute_diff(path, "Index -> Working Tree (Unstaged)", old, new)
             }
-            Err(_) => (Some(String::new()), false),
-        };
-
-        if old_bin || new_bin {
-            return ComputedDiff::binary(path, "Working Tree (Unstaged)");
+            _ => ComputedDiff::binary(path, "Working Tree (Unstaged)"),
         }
-
-        compute_diff(
-            path,
-            "Index -> Working Tree (Unstaged)",
-            &old_opt.unwrap_or_default(),
-            &new_opt.unwrap_or_default(),
-        )
     }
 
     pub fn diff_staged(&self, path: &str, old_path: Option<&str>) -> ComputedDiff {
-        let head_spec = format!("HEAD:{}", old_path.unwrap_or(path));
-        let (old_opt, old_bin) = self.read_git_object_checked(&head_spec);
-
-        let index_spec = format!(":{}", path);
-        let (new_opt, new_bin) = self.read_git_object_checked(&index_spec);
-
-        if old_bin || new_bin {
-            return ComputedDiff::binary(path, "Staged (Index)");
+        let old = self.read_version(&format!("HEAD:{}", old_path.unwrap_or(path)));
+        let new = self.read_version(&format!(":{path}"));
+        match (old, new) {
+            (Some(old), Some(new)) => compute_diff(path, "HEAD -> Index (Staged)", old, new),
+            _ => ComputedDiff::binary(path, "Staged (Index)"),
         }
-
-        compute_diff(
-            path,
-            "HEAD -> Index (Staged)",
-            &old_opt.unwrap_or_default(),
-            &new_opt.unwrap_or_default(),
-        )
     }
 
     pub fn diff_commit_file(
@@ -565,59 +581,78 @@ impl GitRepo {
         path: &str,
         old_path: Option<&str>,
     ) -> ComputedDiff {
-        let has_parent = self
-            .run_git(&["rev-parse", "--verify", &format!("{}^", commit_hash)])
-            .is_ok();
-
-        let (old_opt, old_bin) = if has_parent {
-            let spec = format!("{}^:{}", commit_hash, old_path.unwrap_or(path));
-            self.read_git_object_checked(&spec)
-        } else {
-            (Some(String::new()), false)
-        };
-
-        let new_spec = format!("{}:{}", commit_hash, path);
-        let (new_opt, new_bin) = self.read_git_object_checked(&new_spec);
-
+        // The first commit has no parent, and so no old version.
+        let old_path = old_path.unwrap_or(path);
+        let old = self.read_version(&format!("{commit_hash}^:{old_path}"));
+        let new = self.read_version(&format!("{commit_hash}:{path}"));
         let short = &commit_hash[..commit_hash.len().min(7)];
-        if old_bin || new_bin {
-            return ComputedDiff::binary(path, format!("Commit {}", short));
+        match (old, new) {
+            (Some(old), Some(new)) => {
+                let subtitle = format!("Commit {short} ({short}^ -> {short})");
+                compute_diff(path, subtitle, old, new)
+            }
+            _ => ComputedDiff::binary(path, format!("Commit {short}")),
         }
-
-        compute_diff(
-            path,
-            format!("Commit {} ({}^ -> {})", short, short, short),
-            &old_opt.unwrap_or_default(),
-            &new_opt.unwrap_or_default(),
-        )
     }
 
     pub fn read_head_file(&self, path: &str) -> Option<String> {
-        self.read_git_object(&format!("HEAD:{}", path))
+        self.run_git(&["cat-file", "-e", &format!("HEAD:{path}")]).ok()?;
+        self.read_version(&format!("HEAD:{path}"))
     }
 }
 
-fn parse_porcelain_z(raw: &[u8]) -> GitStatus {
-    let mut status = GitStatus::default();
-    let entries: Vec<&[u8]> = raw.split(|&b| b == 0).collect();
-    let mut idx = 0;
+/// Reads a text to its end, unless it turns out to be binary or too large to compare.
+fn read_text(from: impl Read) -> Option<Vec<u8>> {
+    let mut bytes = Vec::new();
+    let read = from.take(MAX_DIFF_BYTES as u64 + 1).read_to_end(&mut bytes);
+    if read.is_err() {
+        bytes.clear();
+    }
+    (bytes.len() <= MAX_DIFF_BYTES && !bytes.contains(&0)).then_some(bytes)
+}
 
-    while idx < entries.len() {
-        let entry = entries[idx];
+fn into_string(bytes: Vec<u8>) -> String {
+    String::from_utf8(bytes)
+        .unwrap_or_else(|err| String::from_utf8_lossy(err.as_bytes()).into_owned())
+}
+
+impl GitStatus {
+    fn add_staged(&mut self, file: ChangedFile) {
+        if self.staged.len() == MAX_CHANGES {
+            self.more_staged += 1;
+            return;
+        }
+        self.file_map.insert(file.path.clone(), file.status);
+        self.staged.push(file);
+    }
+
+    fn add_unstaged(&mut self, file: ChangedFile) {
+        if self.unstaged.len() == MAX_CHANGES {
+            self.more_unstaged += 1;
+            return;
+        }
+        // For a file that is in both lists, the staged change counts.
+        self.file_map.entry(file.path.clone()).or_insert(file.status);
+        self.unstaged.push(file);
+    }
+}
+
+fn parse_porcelain_z(raw: impl BufRead) -> GitStatus {
+    let mut status = GitStatus::default();
+    let mut entries = raw.split(0).map_while(Result::ok);
+
+    while let Some(entry) = entries.next() {
         if entry.is_empty() {
-            idx += 1;
             continue;
         }
-        let line = String::from_utf8_lossy(entry);
+        let line = String::from_utf8_lossy(&entry);
 
         if let Some(rest) = line.strip_prefix("## ") {
             parse_branch_header(rest, &mut status);
-            idx += 1;
             continue;
         }
 
         if line.len() < 4 {
-            idx += 1;
             continue;
         }
 
@@ -627,43 +662,36 @@ fn parse_porcelain_z(raw: &[u8]) -> GitStatus {
         let path = line[3..].to_string();
 
         let has_orig_path = matches!(x, 'R' | 'C') || matches!(y, 'R' | 'C');
-        let old_path = if has_orig_path && idx + 1 < entries.len() {
-            idx += 1;
-            Some(String::from_utf8_lossy(entries[idx]).to_string())
-        } else {
-            None
-        };
+        let old_path = has_orig_path
+            .then(|| entries.next())
+            .flatten()
+            .map(into_string);
 
         // Untracked
         if x == '?' && y == '?' {
-            status.file_map.insert(path.clone(), GitFileStatus::Untracked);
-            status.unstaged.push(ChangedFile {
+            status.add_unstaged(ChangedFile {
                 path,
                 old_path: None,
                 status: GitFileStatus::Untracked,
                 staged: false,
             });
-            idx += 1;
             continue;
         }
 
         // Unmerged / Conflicted
         if is_conflict(x, y) {
-            status.file_map.insert(path.clone(), GitFileStatus::Conflicted);
-            status.unstaged.push(ChangedFile {
+            status.add_unstaged(ChangedFile {
                 path,
                 old_path,
                 status: GitFileStatus::Conflicted,
                 staged: false,
             });
-            idx += 1;
             continue;
         }
 
         // Staged change (index X)
         if let Some(st) = char_to_status(x) {
-            status.file_map.insert(path.clone(), st);
-            status.staged.push(ChangedFile {
+            status.add_staged(ChangedFile {
                 path: path.clone(),
                 old_path: old_path.clone(),
                 status: st,
@@ -673,16 +701,13 @@ fn parse_porcelain_z(raw: &[u8]) -> GitStatus {
 
         // Unstaged change (worktree Y)
         if let Some(st) = char_to_status(y) {
-            status.file_map.entry(path.clone()).or_insert(st);
-            status.unstaged.push(ChangedFile {
+            status.add_unstaged(ChangedFile {
                 path,
                 old_path,
                 status: st,
                 staged: false,
             });
         }
-
-        idx += 1;
     }
 
     status
@@ -748,5 +773,26 @@ fn char_to_status(c: char) -> Option<GitFileStatus> {
         'C' => Some(GitFileStatus::Copied),
         'U' => Some(GitFileStatus::Conflicted),
         _ => None,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_lists_of_changes_are_counted_but_not_kept() {
+        let mut raw = b"## main\0MM both\0R  new\0old\0".to_vec();
+        for i in 0..MAX_CHANGES + 6 {
+            raw.extend(format!("?? file {i}\0").bytes());
+        }
+        let status = parse_porcelain_z(&raw[..]);
+        assert_eq!(status.branch, "main");
+        assert_eq!((status.staged.len(), status.more_staged), (2, 0));
+        assert_eq!(status.staged[1].old_path.as_deref(), Some("old"));
+        assert_eq!(status.unstaged.len(), MAX_CHANGES);
+        assert_eq!(status.more_unstaged, 7);
+        assert_eq!(status.unstaged[1].path, "file 0");
+        assert_eq!(status.file_map["both"], GitFileStatus::Modified);
     }
 }

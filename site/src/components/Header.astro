@@ -1,0 +1,75 @@
+---
+import icon from '../../../assets/icon.svg?url&no-inline';
+import { app } from '../data/app';
+
+const links = [
+  { label: 'Files', href: '#files' },
+  { label: 'Search', href: '#search' },
+  { label: 'Git', href: '#git' },
+  { label: 'Compare', href: '#compare' },
+  { label: 'Shortcuts', href: '#shortcuts' },
+  { label: 'Install', href: '#install' },
+];
+---
+
+<header class="on-dark sticky top-0 z-40 border-b border-leaf-line bg-leaf">
+  <div class="wrap flex h-16 items-center gap-8">
+    <a href="#main" class="flex min-h-11 items-center gap-2.5 text-xl font-semibold tracking-tight">
+      <img src={icon} alt="" width="32" height="32" class="rounded-lg ring-1 ring-twig/25" />
+      Twigbird
+    </a>
+    <nav aria-label="Main" class="ml-auto hidden lg:block">
+      <ul class="flex items-center gap-1">
+        {
+          links.map(({ label, href }) => (
+            <li>
+              <a href={href} class="block rounded-lg px-3 py-2.5 transition-colors hover:bg-leaf-deep">
+                {label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </nav>
+    <a
+      href={app.repo}
+      class="hidden min-h-11 items-center rounded-lg border border-twig/35 px-4 font-medium transition-colors hover:border-twig lg:flex"
+      >See it on GitHub</a
+    >
+    <details class="group relative ml-auto lg:hidden" data-menu>
+      <summary
+        class="flex min-h-11 cursor-pointer list-none items-center rounded-lg border border-twig/35 px-4 font-medium [&::-webkit-details-marker]:hidden"
+      >
+        Menu
+      </summary>
+      <ul
+        class="absolute top-[calc(100%+0.75rem)] right-0 w-56 rounded-xl border border-leaf-line bg-leaf-deep p-2 shadow-window"
+      >
+        {
+          [...links, { label: 'See it on GitHub', href: app.repo }].map(({ label, href }) => (
+            <li>
+              <a href={href} class="flex min-h-12 items-center rounded-lg px-3 active:bg-leaf">
+                {label}
+              </a>
+            </li>
+          ))
+        }
+      </ul>
+    </details>
+  </div>
+</header>
+
+<script>
+  const menu = document.querySelector<HTMLDetailsElement>('[data-menu]');
+  const close = () => menu?.removeAttribute('open');
+
+  document.addEventListener('click', (event) => {
+    const target = event.target as Element;
+    if (!menu?.contains(target) || target.closest('a')) close();
+  });
+  menu?.addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape') return;
+    close();
+    menu.querySelector('summary')?.focus();
+  });
+</script>

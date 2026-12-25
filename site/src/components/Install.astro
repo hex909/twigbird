@@ -1,0 +1,44 @@
+---
+import Button from './Button.astro';
+import Command from './Command.astro';
+import { app } from '../data/app';
+
+const link = 'underline decoration-leaf/40 underline-offset-4 transition-colors hover:decoration-leaf';
+---
+
+<section id="install" class="bg-paper-shade py-20 md:py-32">
+  <div class="wrap">
+    <h2 class="max-w-3xl text-title font-semibold">Install Twigbird {app.version}</h2>
+    <p class="mt-5 max-w-[38rem] text-lead text-ink-soft">
+      Twigbird works with <a class={link} href="https://git-scm.com">Git</a>, so have that installed first.
+    </p>
+    <div class="mt-10 grid gap-x-12 gap-y-12 md:mt-14 lg:grid-cols-2">
+      <div>
+        <h3 class="text-2xl font-semibold tracking-tight">Mac and Linux</h3>
+        <p class="mt-2 mb-4 text-ink-soft">Install it with <a class={link} href="https://brew.sh">Homebrew</a>:</p>
+        <Command command={app.brew} />
+        <p class="mt-5 mb-4 text-ink-soft">Then open a project:</p>
+        <Command command="twigbird /path/to/your/repo" />
+      </div>
+      <div>
+        <h3 class="text-2xl font-semibold tracking-tight">Windows</h3>
+        <p class="mt-2 mb-4 text-ink-soft">
+          Unpack the zip file and start <code class="font-mono text-[0.9em] text-ink">twigbird.exe</code>. The app is
+          not signed, so Windows may warn that it does not know the publisher.
+        </p>
+        <Button href={app.windows} class="max-sm:w-full">Download the zip file</Button>
+      </div>
+      <div class="border-t border-line pt-10 lg:col-span-2 lg:grid lg:grid-cols-2 lg:gap-x-12">
+        <div>
+          <h3 class="text-2xl font-semibold tracking-tight">From source</h3>
+          <p class="mt-2 max-w-[34rem] text-ink-soft max-lg:mb-4">
+            With <a class={link} href="https://rustup.rs">Rust</a> installed, run this inside a copy of{' '}
+            <a class={link} href={app.repo}>the repository</a>. Ready-made files for every system are on the{' '}
+            <a class={link} href={app.releases}>releases page</a>.
+          </p>
+        </div>
+        <div class="lg:pt-1"><Command command="cargo run --release -- /path/to/your/repo" /></div>
+      </div>
+    </div>
+  </div>
+</section>

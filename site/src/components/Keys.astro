@@ -1,0 +1,28 @@
+---
+// A key combination. Mac symbols are the default; other systems get words.
+interface Props {
+  combo: string[];
+}
+const { combo } = Astro.props;
+
+const mac: Record<string, string> = { mod: '⌘', shift: '⇧' };
+const other: Record<string, string> = { mod: 'Ctrl', shift: 'Shift' };
+const spoken: Record<string, string> = { '⌘': 'Command', '⇧': 'Shift' };
+// Mac menus write Shift first, other systems write Ctrl first.
+const onOther = [...combo].sort((a, b) => Number(b === 'mod') - Number(a === 'mod'));
+---
+
+<span class="inline-flex gap-1 align-middle in-data-[os=linux]:hidden in-data-[os=windows]:hidden"
+  >{
+    combo.map((key) => {
+      const label = mac[key] ?? key;
+      return (
+        <kbd class:list={['key', spoken[label] && 'key-symbol']}>
+          {spoken[label] ? <><span aria-hidden="true">{label}</span><span class="sr-only">{spoken[label]}</span></> : label}
+        </kbd>
+      );
+    })
+  }</span
+><span class="hidden gap-1 align-middle in-data-[os=linux]:inline-flex in-data-[os=windows]:inline-flex"
+  >{onOther.map((key) => <kbd class="key">{other[key] ?? key}</kbd>)}</span
+>

@@ -1,0 +1,73 @@
+---
+import AppWindow from './AppWindow.astro';
+import Bird from './Bird.astro';
+import Command from './Command.astro';
+import GetButton from './GetButton.astro';
+import { app } from '../data/app';
+import diff from '../assets/diff.png';
+---
+
+<section class="on-dark overflow-x-clip bg-linear-to-b from-leaf from-75% to-paper to-75% pt-14 md:pt-20">
+  <div class="wrap">
+    <div class="max-w-4xl">
+      <h1 class="text-display font-semibold">A Git workbench you can read code in</h1>
+      <p class="mt-6 max-w-[38rem] text-lead">
+        Open a project folder and get its file tree, text search, a quick editor and side-by-side diffs in one
+        window. Twigbird is a native app written in Rust for Mac, Linux and Windows.
+      </p>
+      <div class="mt-8 flex flex-col gap-3 sm:flex-row">
+        <GetButton />
+        <div class="hidden in-data-[os=linux]:block in-data-[os=mac]:block"><Command command={app.brew} /></div>
+      </div>
+      <p class="mt-5 text-base text-twig/85">Version {app.version}, free under the MIT license, 4 to 8 MB to download.</p>
+    </div>
+
+    <!-- The branch from the app's icon, grown to the width of the page. -->
+    <div class="relative mt-24 md:mt-14 lg:mt-10">
+      <div class="absolute top-0 left-1/2 z-10 h-2.5 w-screen -translate-x-1/2 bg-twig md:h-3.5" aria-hidden="true">
+        <span class="knot left-[3%]"></span>
+        <span class="knot left-[26%] max-lg:hidden"></span>
+        <span class="knot left-[97%]"></span>
+      </div>
+      <svg
+        class="absolute right-[36%] bottom-full -mb-3.5 hidden w-40 lg:block"
+        viewBox="0 0 160 112"
+        fill="none"
+        aria-hidden="true"
+      >
+        <path d="M7 105C76 105 54 24 118 24H138" stroke="#F8EFDA" stroke-width="14" stroke-linecap="round"></path>
+        <circle cx="140" cy="24" r="17" fill="#8FDDB2"></circle>
+      </svg>
+      <div class="land absolute right-[4%] bottom-full w-28 md:w-40 lg:w-64">
+        <Bird class="w-full -scale-x-100" />
+      </div>
+      <div class="rise relative pt-2.5 md:pt-3.5">
+        <AppWindow
+          first
+          src={diff}
+          phone="right"
+          class="rounded-t-none! md:rounded-t-none!"
+          alt="Twigbird showing a staged change side by side, next to the commit message, the changed files and the commit list"
+        />
+      </div>
+    </div>
+  </div>
+</section>
+
+<style>
+  .knot {
+    position: absolute;
+    top: 50%;
+    width: 1.5rem;
+    aspect-ratio: 1;
+    border-radius: 50%;
+    background: var(--color-twig);
+    transform: translate(-50%, -50%);
+  }
+
+  @media (min-width: 48rem) {
+    .knot {
+      width: 2.125rem;
+    }
+  }
+</style>

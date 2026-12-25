@@ -1,0 +1,56 @@
+---
+import '@fontsource-variable/familjen-grotesk';
+import '@fontsource/commit-mono/latin-400.css';
+import '../styles/global.css';
+import icon from '../../../assets/icon.svg?url&no-inline';
+import share from '../assets/share.png';
+
+interface Props {
+  title: string;
+  description: string;
+}
+
+const { title, description } = Astro.props;
+const canonical = new URL(Astro.url.pathname, Astro.site);
+const shareUrl = new URL(share.src, Astro.site);
+---
+
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <title>{title}</title>
+    <meta name="description" content={description} />
+    <link rel="canonical" href={canonical} />
+    <link rel="icon" href={icon} type="image/svg+xml" />
+    <meta name="theme-color" content="#1c5e4c" />
+    <meta property="og:type" content="website" />
+    <meta property="og:title" content={title} />
+    <meta property="og:description" content={description} />
+    <meta property="og:url" content={canonical} />
+    <meta property="og:image" content={shareUrl} />
+    <meta property="og:image:width" content={String(share.width)} />
+    <meta property="og:image:height" content={String(share.height)} />
+    <meta property="og:image:alt" content="The Twigbird bird sitting on a twig above the app's window" />
+    <meta name="twitter:card" content="summary_large_image" />
+    <!-- Known before the first paint, so labels and keys never change under the reader. -->
+    <script is:inline>
+      (() => {
+        const ua = navigator.userAgent;
+        const touch = /Android|iPhone|iPad|Mobile/.test(ua) || (/Mac/.test(ua) && navigator.maxTouchPoints > 1);
+        const os = touch ? '' : /Win/.test(ua) ? 'windows' : /Mac/.test(ua) ? 'mac' : /Linux|X11/.test(ua) ? 'linux' : '';
+        if (os) document.documentElement.dataset.os = os;
+      })();
+    </script>
+  </head>
+  <body>
+    <a
+      href="#main"
+      class="on-dark fixed top-3 left-3 z-50 -translate-y-20 rounded-lg bg-leaf-deep px-4 py-2.5 focus:translate-y-0"
+    >
+      Skip to content
+    </a>
+    <slot />
+  </body>
+</html>

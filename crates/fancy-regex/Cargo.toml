@@ -1,0 +1,10 @@
+[package]
+name = "fancy-regex"
+version = "0.16.2"
+edition = "2021"
+description = "Small stand-in for the fancy-regex crate, with only the parts syntect uses"
+license = "MIT"
+publish = false
+
+[dependencies]
+regex-syntax = "0.8"

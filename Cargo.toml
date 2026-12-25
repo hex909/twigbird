@@ -8,7 +8,6 @@ repository = "https://github.com/hex909/twigbird"
 
 [dependencies]
 anyhow = "1.0"
-eframe = "0.30"
 egui-phosphor = "0.8"
 egui_extras = "0.30"
 ignore = "0.4"
@@ -19,17 +18,38 @@ regex = "1.11"
 rfd = "0.15"
 similar = "2.6"
 syntect = { version = "5.2", default-features = false, features = ["default-fancy"] }
+tempfile = "3.14"
 
-# Same versions eframe already uses; needed to ask before quitting on macOS.
+[target.'cfg(not(all(target_os = "macos", target_arch = "aarch64")))'.dependencies]
+eframe = "0.30"
+
+# Same versions eframe already uses.
 [target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+# To ask before quitting.
 objc2 = "0.5"
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSResponder"] }
 objc2-foundation = "0.2"
 
-[dev-dependencies]
-tempfile = "3.14"
+# On Macs with Apple chips the app runs its own window, see `src/mac`.
+[target.'cfg(all(target_os = "macos", target_arch = "aarch64"))'.dependencies]
+eframe = { version = "0.30", default-features = false, features = ["accesskit", "default_fonts"] }
+egui-winit = { version = "0.30", default-features = false, features = ["accesskit", "clipboard", "links"] }
+objc2-foundation = { version = "0.2", features = ["NSDictionary", "NSError", "NSGeometry", "NSString", "NSValue"] }
+objc2-metal = { version = "0.2", features = ["MTLBuffer", "MTLCommandBuffer", "MTLCommandEncoder", "MTLCommandQueue", "MTLDevice", "MTLLibrary", "MTLPixelFormat", "MTLRenderCommandEncoder", "MTLRenderPass", "MTLRenderPipeline", "MTLResource", "MTLSampler", "MTLStageInputOutputDescriptor", "MTLTexture", "MTLTypes"] }
+objc2-quartz-core = { version = "0.2", features = ["CALayer", "CATransaction"] }
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [profile.release]
 opt-level = 3
 lto = "thin"
 strip = true
+
+[workspace]
+members = ["crates/fancy-regex"]
+# Both, so that a plain `cargo test` tests both.
+default-members = [".", "crates/fancy-regex"]
+
+# Needs a few hundred kilobytes to color a language, where the real one takes 10 to 100 MB.
+[patch.crates-io]
+fancy-regex = { path = "crates/fancy-regex" }
