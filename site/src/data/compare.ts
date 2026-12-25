@@ -10,6 +10,9 @@
 // To measure again: use new, empty settings for each app, open the same project,
 // take turns between the apps while the Mac is idle and not in Low Power Mode,
 // and add up the memory of all of an app's processes after one minute.
+//
+// Twigbird's memory is from the build after 0.1.0, which itself takes 160 MB. Don't
+// put this page online before that version is released, and measure it once more then.
 export const checked = '24 December 2026';
 
 export const apps = [
@@ -29,7 +32,7 @@ type Row = { label: string; values: [string, string, string]; large?: boolean };
 export const rows: Row[] = [
   { label: 'Download for a Mac with an Apple chip', values: ['4.2 MB', '320 MB', '96 MB'], large: true },
   { label: 'Time to open a window', values: ['0.3 s', '0.5 s', '0.5 s'], large: true },
-  { label: 'Memory with a project open', values: ['160 MB', '830 MB', '150 MB'], large: true },
+  { label: 'Memory with a project open', values: ['32 MB', '830 MB', '150 MB'], large: true },
   { label: 'Built with', values: ['Rust', 'Electron', 'Rust'] },
   { label: 'License', values: ['MIT', 'Microsoft license, MIT source', 'GPL 3.0'] },
   { label: 'Usage data', values: ['None sent', 'Sent unless you turn it off', 'Sent unless you turn it off'] },
